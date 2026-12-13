@@ -130,4 +130,4 @@ python3 -m unittest discover -s tests -v
 ## License & Author
 
 Released under the **MIT License**.  
-Author: **Donatien Sakubu** — Independent ICT Researcher ([GitHub](https://github.com/sakubu/open-ai-continuity-drills) | [LinkedIn](https://www.linkedin.com/in/donatien-sakubu-ba2610119/) | [ResearchGate](https://www.researchgate.net/profile/Donatien-Sakubu) | [Google Scholar](https://scholar.google.de/citations?hl=en&user=HuTnWGkAAAAJ))
+Author: **Donatien Sakubu** — Independent ICT Researcher ([GitHub](https://github.com/sakubu/open-ai-continuity-drills) | [LinkedIn](https://www.linkedin.com/in/donatien-sakubu/) | [ResearchGate](https://www.researchgate.net/profile/Donatien-Sakubu) | [Google Scholar](https://scholar.google.de/citations?hl=en&user=HuTnWGkAAAAJ))
