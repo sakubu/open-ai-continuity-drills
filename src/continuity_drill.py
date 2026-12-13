@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Open AI Continuity Drills - Local-First Toolkit (v0.1)
+Open AI Continuity Drills - Local-First Toolkit (v0.1.0)
 
-Methodological Integrity & Technical Reliability release:
+Evidence Traceability & Human Verification Integrity release:
   1. Strict JSON schema & type validation (rejects booleans disguised as ints,
      enforces string/numeric types, and scans for accidental PII/confidential markers).
   2. Polarity-aware concept coverage & contradiction screening (prevents negated
@@ -39,7 +39,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
-TOOL_VERSION = "0.3.1"
+TOOL_VERSION = "0.1.0"
+EVALUATION_VERSION = "polarity-screen-2"
+FIDELITY_RUBRIC = {1: "Unusable: major factual errors or missing essentials", 2: "Major errors or omissions; substantial rewriting needed", 3: "Partly accurate; material correction needed", 4: "Accurate essential facts; minor non-material issues", 5: "All relevant facts faithfully represented; no identified errors"}
 
 NEGATION_WORDS = {
     # English
@@ -65,7 +67,10 @@ def _is_int(val: Any) -> bool:
 
 
 def _is_number(val: Any) -> bool:
-    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+    try:
+        return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+    except (OverflowError, ValueError):
+        return False
 
 
 def is_local_endpoint(url: str) -> bool:
@@ -77,13 +82,40 @@ def is_local_endpoint(url: str) -> bool:
         return False
 
 
+def validate_endpoint(endpoint: "EndpointConfig") -> None:
+    for field in ("cost_per_1k_input_usd", "cost_per_1k_output_usd", "timeout_sec"):
+        value = getattr(endpoint, field)
+        if not _is_number(value) or value < 0 or (field == "timeout_sec" and value == 0):
+            raise ValueError(f"Invalid endpoint {field}: expected finite nonnegative number (positive timeout).")
+    try:
+        url = urllib.parse.urlsplit(endpoint.url)
+        _ = url.port
+        if (url.scheme not in ("http", "https") or not url.hostname or url.username is not None
+                or url.password is not None or url.fragment or url.query or any(c.isspace() for c in endpoint.url)
+                or not endpoint.model.strip()):
+            raise ValueError("Endpoint requires an HTTP(S) URL without credentials, query or fragment, and a model.")
+        if url.scheme != "https" and not is_local_endpoint(endpoint.url):
+            raise ValueError("Remote endpoints require HTTPS; HTTP is limited to loopback.")
+    except (AttributeError, TypeError) as exc:
+        raise ValueError("Invalid endpoint configuration.") from exc
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # Never forward a document or Authorization to a redirect destination.
+
+
+def text_sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 # --- Configuration & Result Dataclasses ---
 
 @dataclass
 class EndpointConfig:
     url: str = ""
     model: str = ""
-    api_key_env: str = "OPENAI_API_KEY"
+    api_key_env: str = ""
     timeout_sec: float = 20.0
     cost_per_1k_input_usd: float = 0.0
     cost_per_1k_output_usd: float = 0.0
@@ -103,6 +135,8 @@ class DrillConfig:
     failover_overhead_sec: float = 0.0
     staff_hourly_rate_usd: float = 0.0
     confirm_external_transmission: bool = False
+    retain_evidence_text: bool = True  # Local database only; opt out for hash-only records.
+    manual_timing_source: str = "reported"  # GUI stopwatch may set "stopwatch".
 
 
 @dataclass
@@ -139,6 +173,21 @@ class CaseResult:
     fallback_labor_cost_usd: float
     fallback_cost_usd: float
     fallback_passed: bool
+    source_text: Optional[str] = None
+    source_sha256: str = ""
+    primary_output_text: Optional[str] = None
+    primary_output_sha256: Optional[str] = None
+    fallback_output_text: Optional[str] = None
+    fallback_output_sha256: Optional[str] = None
+    primary_task_completed: bool = False
+    fallback_task_completed: bool = False
+    fallback_measured_execution_sec: Optional[float] = None
+    fallback_reported_execution_sec: Optional[float] = None
+    fallback_estimated_execution_sec: Optional[float] = None
+    fallback_estimated_switching_sec: float = 0.0
+    fallback_modelled_recovery_sec: Optional[float] = None
+    fallback_measured_end_to_end_sec: Optional[float] = None
+    fallback_timing_source: str = "unavailable"
 
 
 @dataclass
@@ -360,22 +409,18 @@ def load_and_validate_pack(pack_path: Path) -> Tuple[Dict[str, Any], str]:
 # --- Polarity-Aware Concept & Contradiction Screening ---
 
 def _concept_polarities_in_text(text: str, concept: str) -> List[bool]:
-    """
-    Return a list of booleans (one per occurrence of `concept` in `text`), where
-    True means the occurrence appears in a negated local clause and False means affirmative.
-    """
+    """Heuristic local polarity; not semantic entailment or factual verification."""
+    text = re.sub(r"\b(?:not only|nicht nur|non seulement)\b", "", text, flags=re.I)
     pattern = re.compile(re.escape(concept.strip()), re.IGNORECASE)
-    polarities: List[bool] = []
+    polarities = []
     for match in pattern.finditer(text):
-        prefix = text[: match.start()]
-        clauses = CLAUSE_SPLIT_RE.split(prefix)
-        local_prefix = clauses[-1] if clauses else prefix
-        words = [w.strip("()[]{}\"'") for w in local_prefix.lower().split()]
-        recent_words = words[-5:]
-        is_negated = any(w in NEGATION_WORDS for w in recent_words)
-        polarities.append(is_negated)
+        prefix = CLAUSE_SPLIT_RE.split(text[:match.start()])[-1]
+        suffix = CLAUSE_SPLIT_RE.split(text[match.end():])[0]
+        words = re.findall(r"[\w]+(?:['’][\w]+)?", prefix.lower().replace("’", "'"))[-5:]
+        # Following negation is scoped to a short predicate, not an arbitrary later clause.
+        post = re.match(r"^\s*(?:(?:is|are|was|were|will|be|has|have|ist|sind|war|wird|er|es|sie|est|sont|n'est|n’est|ne|sera)\s+){0,3}(?:not|never|nicht|pas|jamais|unavailable|indisponible|unzugänglich)\b", suffix, re.I)
+        polarities.append(any(w in NEGATION_WORDS for w in words) or bool(post))
     return polarities
-
 
 def evaluate_summary(
     summary: Optional[str],
@@ -387,7 +432,7 @@ def evaluate_summary(
     Returns:
       (word_count, positive_concept_coverage, missing_concepts, contradicted_concepts)
     """
-    if not summary:
+    if not isinstance(summary, str) or not summary.strip():
         return 0, 0.0, list(required_concepts), []
 
     words = len(summary.split())
@@ -404,7 +449,7 @@ def evaluate_summary(
         src_polarities = _concept_polarities_in_text(source_text, concept) if source_text else []
         expected_negated = bool(src_polarities) and all(src_polarities)
 
-        if any(p == expected_negated for p in sum_polarities):
+        if len(set(src_polarities)) <= 1 and all(p == expected_negated for p in sum_polarities):
             positively_covered += 1
         else:
             contradicted.append(concept)
@@ -465,6 +510,7 @@ def call_openai_compatible_endpoint(
     Python standard library. Returns:
       (summary_text, error_msg, latency_sec, estimated_cost_usd, token_accounting_mode)
     """
+    validate_endpoint(endpoint)
     if not endpoint.url or not endpoint.model:
         return None, "Endpoint URL and model name are required for openai_compatible mode", 0.0, 0.0, "none"
 
@@ -508,13 +554,16 @@ def call_openai_compatible_endpoint(
 
     start = time.perf_counter()
     try:
-        with urllib.request.urlopen(req, timeout=endpoint.timeout_sec) as resp:
+        with urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({}) if is_local_endpoint(endpoint.url) else urllib.request.ProxyHandler()).open(req, timeout=endpoint.timeout_sec) as resp:
             raw = resp.read().decode("utf-8")
             latency = time.perf_counter() - start
             data = json.loads(raw)
     except urllib.error.HTTPError as exc:
         latency = time.perf_counter() - start
-        return None, f"HTTP {exc.code} {exc.reason}", latency, 0.0, "none"
+        try:
+            return None, f"HTTP {exc.code} {exc.reason}", latency, 0.0, "none"
+        finally:
+            exc.close()
     except urllib.error.URLError as exc:
         latency = time.perf_counter() - start
         return None, f"Connection error: {exc.reason}", latency, 0.0, "none"
@@ -526,14 +575,18 @@ def call_openai_compatible_endpoint(
         return None, f"Unexpected client error: {exc}", latency, 0.0, "none"
 
     try:
-        content = data["choices"][0]["message"]["content"].strip()
+        content = data["choices"][0]["message"]["content"]
+        if not isinstance(content, str):
+            raise TypeError("Output must be text")
     except (KeyError, IndexError, TypeError, AttributeError):
         return None, "Malformed OpenAI-compatible response (missing choices[0].message.content)", latency, 0.0, "none"
 
     usage = data.get("usage") or {}
+    if not isinstance(usage, dict):
+        usage = {}
     prompt_tokens = usage.get("prompt_tokens")
     completion_tokens = usage.get("completion_tokens")
-    if _is_number(prompt_tokens) and _is_number(completion_tokens):
+    if _is_number(prompt_tokens) and _is_number(completion_tokens) and prompt_tokens >= 0 and completion_tokens >= 0:
         token_mode = "reported_usage"
     else:
         prompt_tokens = max(1, len(text) / 4.0)
@@ -648,6 +701,8 @@ def run_replacement_route(
                 raise ValueError(
                     f"Invalid manual timing for {case['case_id']}: elapsed seconds must be > 0 (got {elapsed})."
                 )
+            if not isinstance(summary, str):
+                raise ValueError("Manual summary must be text.")
             return summary, None, float(elapsed), 0.0, "human_manual_zero_api", "MEASURED_HUMAN_FALLBACK"
         summary, elapsed = collect_interactive_manual_fallback(case, max_words)
         return summary, None, elapsed, 0.0, "human_manual_zero_api", "MEASURED_HUMAN_FALLBACK"
@@ -666,6 +721,13 @@ def run_replacement_route(
 # --- SQLite Provenance, Human Verification Rubric, Drift Compare & Export ---
 
 def init_db(db_path: Path) -> sqlite3.Connection:
+    # Create new local records with owner-only permissions where supported.
+    if not db_path.exists():
+        try:
+            fd = os.open(db_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
+        except FileExistsError:
+            pass
     conn = sqlite3.connect(db_path)
     conn.execute(
         """
@@ -710,6 +772,16 @@ def init_db(db_path: Path) -> sqlite3.Connection:
         )
         """
     )
+    if "metadata_json" not in cols:
+        conn.execute("ALTER TABLE drill_runs ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}' ")
+    rev_cols = {row[1] for row in conn.execute("PRAGMA table_info(human_reviews)")}
+    for name in ("route", "output_sha256", "source_sha256", "review_status"):
+        if name not in rev_cols:
+            conn.execute(f"ALTER TABLE human_reviews ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
+    conn.execute("""CREATE TABLE IF NOT EXISTS export_audit (
+        event_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, exported_utc TEXT NOT NULL,
+        override_used INTEGER NOT NULL, authorized_role TEXT NOT NULL, reason TEXT NOT NULL
+    )""")
     conn.commit()
     return conn
 
@@ -726,13 +798,20 @@ def record_human_review(
     human_agency_action: str = "approved",
     reviewer_role: str = "Program Coordinator",
     notes: str = "",
+    route: str = "fallback",
+    output_sha256: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Record a structured human verification rubric entry for a drill case."""
+    """Record a structured, evidence-bound human review; no automatic factual certification."""
     run = load_run_by_id(db_path, run_id)
     valid_cases = {r["case_id"] for r in run["results"]}
     if case_id not in valid_cases:
         raise ValueError(f"Case '{case_id}' not found in run '{run_id}'. Valid cases: {sorted(valid_cases)}")
 
+    evidence = get_review_evidence(db_path, run_id, case_id, route)
+    if not output_sha256 or output_sha256 != evidence["output_sha256"]:
+        raise ValueError("Review requires the exact output SHA-256 from the evidence view.")
+    if not isinstance(task_completed, bool):
+        raise ValueError("task_completed must be a boolean.")
     if not _is_int(factual_fidelity_score) or not (1 <= factual_fidelity_score <= 5):
         raise ValueError("factual_fidelity_score must be an integer between 1 and 5.")
     if not _is_int(contradictions_observed) or contradictions_observed < 0:
@@ -743,6 +822,14 @@ def record_human_review(
     if human_agency_action not in allowed_actions:
         raise ValueError(f"human_agency_action must be one of {allowed_actions}.")
 
+    if human_agency_action == "approved":
+        if not task_completed or factual_fidelity_score < 4 or contradictions_observed or unsupported_claims_observed or critical_omissions.strip():
+            raise ValueError("Approval requires completed task, fidelity >=4, zero contradictions/unsupported claims and no critical omissions.")
+        review_status = "HUMAN_VERIFIED"
+    elif human_agency_action == "rejected":
+        review_status = "REJECTED"
+    else:
+        review_status = "CORRECTION_REQUIRED"  # Corrected text is not the original output.
     review_id = f"rev-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
     reviewed_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -752,8 +839,9 @@ def record_human_review(
         INSERT INTO human_reviews (
             review_id, run_id, case_id, reviewed_utc, reviewer_role,
             task_completed, factual_fidelity_score, contradictions_observed,
-            unsupported_claims_observed, critical_omissions, human_agency_action, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            unsupported_claims_observed, critical_omissions, human_agency_action, notes,
+            route, output_sha256, source_sha256, review_status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             review_id,
@@ -767,7 +855,7 @@ def record_human_review(
             unsupported_claims_observed,
             critical_omissions.strip(),
             human_agency_action,
-            notes.strip(),
+            notes.strip(), route, output_sha256, evidence["source_sha256"], review_status,
         ),
     )
     conn.commit()
@@ -786,6 +874,8 @@ def record_human_review(
         "critical_omissions": critical_omissions.strip(),
         "human_agency_action": human_agency_action,
         "notes": notes.strip(),
+        "route": route, "output_sha256": output_sha256,
+        "source_sha256": evidence["source_sha256"], "review_status": review_status,
     }
 
 
@@ -795,7 +885,7 @@ def get_human_reviews(db_path: Path, run_id: str) -> List[Dict[str, Any]]:
     conn = init_db(db_path)
     conn.row_factory = sqlite3.Row
     rows = conn.execute(
-        "SELECT * FROM human_reviews WHERE run_id = ? ORDER BY reviewed_utc ASC",
+        "SELECT * FROM human_reviews WHERE run_id = ? ORDER BY rowid ASC",
         (run_id,),
     ).fetchall()
     conn.close()
@@ -850,7 +940,60 @@ def load_run_by_id(db_path: Path, run_id: str) -> Dict[str, Any]:
         raise ValueError(f"Run ID not found in {db_path}: '{run_id}'")
     data = dict(row)
     data["results"] = json.loads(data["results_json"])
+    data["metadata"] = json.loads(data.get("metadata_json", "{}"))
     return data
+
+
+def get_review_evidence(db_path: Path, run_id: str, case_id: str, route: str) -> Dict[str, Any]:
+    if route not in ("primary", "fallback"):
+        raise ValueError("Route must be primary or fallback.")
+    run = load_run_by_id(db_path, run_id)
+    case = next((r for r in run["results"] if r["case_id"] == case_id), None)
+    if case is None:
+        raise ValueError("Unknown case.")
+    source, output = case.get("source_text"), case.get(f"{route}_output_text")
+    if (not case.get(f"{route}_task_completed") or not isinstance(source, str)
+            or not isinstance(output, str) or not output.strip()):
+        raise ValueError("No retained, completed output for this route (not tested, empty, legacy or hash-only).")
+    if text_sha256(source) != case.get("source_sha256") or text_sha256(output) != case.get(f"{route}_output_sha256"):
+        raise ValueError("Evidence hash mismatch; review blocked.")
+    return {"run_id": run_id, "case_id": case_id, "route": route,
+            "source_text": source, "output_text": output, "source_sha256": case["source_sha256"],
+            "output_sha256": case[f"{route}_output_sha256"],
+            "evidence_type": case.get(f"{route}_evidence_type"), "screening_status": case.get(f"{route}_status")}
+
+
+def review_statistics(run: Dict[str, Any], reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Latest traceable decision per route; legacy/unbound records never count as verification."""
+    cases = {r["case_id"]: r for r in run["results"]}
+    eligible = set()
+    for cid, case in cases.items():
+        for route in ("primary", "fallback"):
+            source, output = case.get("source_text"), case.get(f"{route}_output_text")
+            if (case.get(f"{route}_task_completed") and isinstance(source, str) and isinstance(output, str)
+                    and output.strip() and text_sha256(source) == case.get("source_sha256")
+                    and text_sha256(output) == case.get(f"{route}_output_sha256")):
+                eligible.add((cid, route))
+    latest = {}
+    for rev in reviews:
+        cid, route = rev["case_id"], rev.get("route")
+        case = cases.get(cid, {})
+        if ((cid, route) in eligible and rev.get("output_sha256") == case.get(f"{route}_output_sha256")
+                and rev.get("source_sha256") == case.get("source_sha256")
+                and rev.get("review_status") in ("HUMAN_VERIFIED", "REJECTED", "CORRECTION_REQUIRED")):
+            latest[(cid, route)] = rev["review_status"]
+    by_case = {cid: [status for (c, _), status in latest.items() if c == cid] for cid in cases}
+    approved = sum(bool(states) and all(x == "HUMAN_VERIFIED" for x in states)
+                   and all(key in latest for key in eligible if key[0] == cid) for cid, states in by_case.items())
+    rejected = sum("REJECTED" in states for states in by_case.values())
+    correction = sum("REJECTED" not in states and "CORRECTION_REQUIRED" in states for states in by_case.values())
+    return {"review_events": len(reviews), "distinct_reviewed_cases": sum(bool(v) for v in by_case.values()),
+            "approved_cases_all_reviewable_routes": approved, "rejected_cases": rejected,
+            "correction_required_cases": correction, "unreviewed_cases": sum(not v for v in by_case.values()),
+            "reviewable_routes": len(eligible), "reviewed_routes": len(latest),
+            "pending_review_routes": len(eligible - latest.keys()),
+            "human_verified_routes": sum(v == "HUMAN_VERIFIED" for v in latest.values()),
+            "route_decisions": latest, "reviewable_route_keys": eligible}
 
 
 def compare_runs(
@@ -954,6 +1097,15 @@ def compare_runs(
         )
 
     lines.append("")
+    lines.append("## Configuration / method provenance")
+    for label, item in (("Baseline", base), ("Latest", curr)):
+        meta = item.get("metadata", {})
+        lines.append(f"- {label}: software {meta.get('tool_version', 'legacy/unknown')}; evaluation {meta.get('evaluation_version', 'legacy/unknown')}; configuration SHA-256 {meta.get('configuration_sha256', 'unknown')}")
+    if base.get("metadata", {}).get("evaluation_version") != curr.get("metadata", {}).get("evaluation_version") or not base.get("metadata", {}).get("evaluation_version"):
+        lines.append("- WARNING: evaluation methods differ or are unknown. Differences are descriptive, not evidence of model drift.")
+    if base.get("metadata", {}).get("configuration_sha256") != curr.get("metadata", {}).get("configuration_sha256"):
+        lines.append("- WARNING: configuration changed; inspect local run metadata before attributing changes to the provider.")
+    lines.append("")
     lines.append("## Findings")
     if regressions:
         for item in regressions:
@@ -978,6 +1130,8 @@ def export_anonymized_summary(
     run_id: str,
     output_path: Path,
     allow_override_governance: bool = False,
+    override_reason: str = "",
+    authorized_role: str = "",
 ) -> Dict[str, Any]:
     """
     Create a reduced-disclosure, sanitized community export bundle for one run.
@@ -993,6 +1147,8 @@ def export_anonymized_summary(
             "Set 'share_anonymized_summary': true in the drill pack or pass --override-governance-opt-in after review."
         )
 
+    if not gov_allowed and (not override_reason.strip() or not authorized_role.strip()):
+        raise ValueError("Governance override requires a reason and authorized role; these stay in the local audit log.")
     results = run["results"]
     total = max(len(results), 1)
     measured_fb = [r for r in results if r.get("fallback_concept_coverage") is not None]
@@ -1003,7 +1159,21 @@ def export_anonymized_summary(
         if measured_fb
         else None
     )
-    avg_recovery_sec = round(sum(r["fallback_recovery_sec"] for r in results) / total, 4)
+    def average(key):
+        values = [r[key] for r in results if r.get(key) is not None]
+        return round(sum(values) / len(values), 4) if values else None
+    stats = review_statistics(run, get_human_reviews(db_path, run_id))
+    decisions = stats.pop("route_decisions")
+    eligible = stats.pop("reviewable_route_keys")
+    def review_status(case, route):
+        key = (case["case_id"], route)
+        if key in decisions:
+            return decisions[key]
+        if key in eligible:
+            return "HUMAN_REVIEW_PENDING"
+        if case.get(f"{route}_status") == "NOT_TESTED_ESTIMATED":
+            return "NOT_TESTED_ESTIMATED"
+        return "EVIDENCE_UNAVAILABLE"
     avg_primary_cost = round(sum(r["primary_cost_usd"] for r in results) / total, 4)
 
     primary_class = "openai_compatible_api" if run["primary_mode"].startswith("openai_compatible") else run["primary_mode"]
@@ -1013,12 +1183,14 @@ def export_anonymized_summary(
         f"{run['pack_id']}:{run['pack_sha256']}".encode("utf-8")
     ).hexdigest()[:12]
 
-    reviews = get_human_reviews(db_path, run_id)
-
     bundle = {
-        "export_schema_version": "0.2.0",
+        "export_schema_version": "0.3.0",
         "disclosure_level": "reduced_disclosure_sanitized",
         "governance_opt_in_verified": gov_allowed,
+        "governance_override_used": not gov_allowed,
+        "tool_version": run.get("metadata", {}).get("tool_version", "legacy/unknown"),
+        "legacy_warning": None if run.get("metadata", {}).get("tool_version") == TOOL_VERSION else "Legacy screening results have not been revalidated; unavailable timing/evidence fields are null.",
+        "evaluation_version": run.get("metadata", {}).get("evaluation_version", "legacy/unknown"),
         "exported_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "pack_pseudonym": pack_pseudonym,
         "route_classes": {
@@ -1028,13 +1200,18 @@ def export_anonymized_summary(
         },
         "aggregate_metrics": {
             "total_cases": run["total_cases"],
-            "primary_pass_count": run["primary_pass_count"],
-            "verified_fallback_pass_count": run["fallback_pass_count"],
+            "primary_automated_screening_pass_count": run["primary_pass_count"],
+            "fallback_automated_screening_pass_count": run["fallback_pass_count"],
             "estimated_only_cases": int(run.get("estimated_only_count", 0)),
-            "human_verified_case_reviews": len(reviews),
+            **stats,
             "avg_primary_concept_coverage": avg_primary_cov,
-            "avg_measured_fallback_concept_coverage": avg_fallback_cov,
-            "avg_fallback_recovery_sec": avg_recovery_sec,
+            "avg_fallback_automated_concept_coverage": avg_fallback_cov,
+            "avg_fallback_measured_execution_sec": average("fallback_measured_execution_sec"),
+            "avg_fallback_reported_execution_sec": average("fallback_reported_execution_sec"),
+            "avg_fallback_estimated_execution_sec": average("fallback_estimated_execution_sec"),
+            "avg_fallback_estimated_switching_sec": average("fallback_estimated_switching_sec"),
+            "avg_fallback_modelled_recovery_sec": average("fallback_modelled_recovery_sec"),
+            "avg_fallback_measured_end_to_end_sec": average("fallback_measured_end_to_end_sec"),
             "avg_primary_cost_usd": avg_primary_cost,
         },
         "case_outcomes": [
@@ -1042,21 +1219,39 @@ def export_anonymized_summary(
                 "case_index": idx + 1,
                 "primary_evidence_type": r.get("primary_evidence_type", "UNKNOWN"),
                 "primary_passed": r["primary_passed"],
+                "primary_screening_status": "AUTOMATED_SCREENING_PASSED" if r["primary_passed"] else "AUTOMATED_SCREENING_FAILED",
                 "primary_concept_coverage": r["primary_concept_coverage"],
                 "primary_contradiction_count": int(r.get("primary_contradiction_count", 0)),
                 "fallback_evidence_type": r.get("fallback_evidence_type", "UNKNOWN"),
                 "fallback_passed": r["fallback_passed"],
+                "fallback_screening_status": "NOT_TESTED_ESTIMATED" if r.get("fallback_status") == "NOT_TESTED_ESTIMATED" else ("AUTOMATED_SCREENING_PASSED" if r["fallback_passed"] else "AUTOMATED_SCREENING_FAILED"),
                 "fallback_concept_coverage": r["fallback_concept_coverage"],
-                "fallback_recovery_sec": r["fallback_recovery_sec"],
+                "fallback_measured_execution_sec": r.get("fallback_measured_execution_sec"),
+                "fallback_reported_execution_sec": r.get("fallback_reported_execution_sec"),
+                "fallback_estimated_execution_sec": r.get("fallback_estimated_execution_sec"),
+                "fallback_estimated_switching_sec": r.get("fallback_estimated_switching_sec"),
+                "fallback_modelled_recovery_sec": r.get("fallback_modelled_recovery_sec"),
+                "fallback_measured_end_to_end_sec": r.get("fallback_measured_end_to_end_sec"),
+                "primary_human_review_status": review_status(r, "primary"),
+                "fallback_human_review_status": review_status(r, "fallback"),
             }
             for idx, r in enumerate(results)
         ],
         "governance_notice": (
-            "Reduced-disclosure export created voluntarily after local review. Raw pack IDs, case IDs, "
+            "Reduced-disclosure export created by a deliberate local action. Not guaranteed anonymous. Raw pack IDs, case IDs, "
             "file paths, endpoint URLs, and API keys are omitted, though aggregate metrics remain inspectable."
         ),
     }
-    output_path.write_text(json.dumps(bundle, indent=2), encoding="utf-8")
+    if output_path.resolve() == db_path.resolve():
+        raise ValueError("Export cannot overwrite the local database.")
+    # Audit authorization before creating the shareable file; records an authorized attempt.
+    conn = init_db(db_path)
+    with conn:
+        conn.execute("INSERT INTO export_audit VALUES (?, ?, ?, ?, ?, ?)",
+                     (uuid.uuid4().hex, run_id, bundle["exported_utc"], int(not gov_allowed),
+                      authorized_role.strip(), override_reason.strip()))
+    conn.close()
+    output_path.write_text(json.dumps(bundle, indent=2, allow_nan=False), encoding="utf-8")
     return bundle
 
 
@@ -1077,9 +1272,11 @@ def build_markdown_report(
     estimated_only = sum(1 for r in results if r.fallback_status == "NOT_TESTED_ESTIMATED")
 
     if estimated_only == total:
-        verdict = "UNVERIFIED (Estimated manual procedure only — run manual_interactive to measure real human performance)"
+        verdict = "NOT TESTED — ESTIMATED ONLY (run manual_interactive to measure human performance)"
     elif fallback_ok == total:
-        verdict = "READY — AUTOMATED SCREENING PASSED (Recommend human factual verification before deployment)"
+        verdict = ("AUTOMATED SCREENING PASSED — HUMAN REVIEW PENDING (not a readiness certification)"
+                   if all(r.fallback_output_text is not None for r in results) else
+                   "AUTOMATED SCREENING PASSED — EXACT TEXT NOT RETAINED; HUMAN REVIEW UNAVAILABLE")
     else:
         verdict = "ACTION NEEDED (Fallback missed one or more local thresholds)"
 
@@ -1093,20 +1290,20 @@ def build_markdown_report(
         f"- **Primary Route:** `{primary_label}` (`{results[0].primary_evidence_type if results else 'N/A'}`)",
         f"- **Disruption Mode:** `{disruption}`",
         f"- **Fallback Route Tested:** `{fallback_label}` (`{results[0].fallback_evidence_type if results else 'N/A'}`)",
-        f"- **Overall Continuity Verdict:** **{verdict}**",
+        f"- **Automatic screening outcome (snapshot):** **{verdict}**",
         "",
         "## Organization-Defined Acceptance Thresholds",
         f"- Max summary length: **{thresholds['max_summary_words']} words**",
         f"- Minimum required concept coverage: **{int(thresholds['min_required_concept_coverage'] * 100)}%** (with 0 polarity contradictions)",
-        f"- Max recovery time: **{thresholds['max_recovery_seconds']} seconds** (detection/switch + fallback execution)",
+        f"- Max recovery time: **{thresholds['max_recovery_seconds']} seconds** (modelled: estimated switching + execution)",
         f"- Max estimated API cost per document: **${thresholds['max_estimated_cost_usd_per_doc']:.4f}** (staff labor tracked separately)",
         "",
         "## Summary Results (Measured vs. Simulated vs. Estimated)",
-        f"- **Primary route passed:** {primary_ok} / {total} cases",
-        f"- **Verified fallback route passed:** {fallback_ok} / {total} cases",
+        f"- **Primary automated screening passed:** {primary_ok} / {total} cases",
+        f"- **Fallback automated screening passed:** {fallback_ok} / {total} cases",
         f"- **Estimated-only (unverified) cases:** {estimated_only} / {total} cases",
         "",
-        "| Case ID | Primary Verdict | Primary Cov. (Contra.) | Primary API Cost | Fallback Cov. | Recovery (Detect + Exec) | Fallback API / Labor | Fallback Verdict |",
+        "| Case ID | Primary Verdict | Primary Cov. (Contra.) | Primary API Cost | Fallback Cov. | Modelled recovery (estimated switch + execution) | Fallback API / Labor | Fallback Verdict |",
         "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
 
@@ -1119,7 +1316,8 @@ def build_markdown_report(
             f_cov_str = f"{int((r.fallback_concept_coverage or 0.0) * 100)}%"
             f_status = "PASS" if r.fallback_passed else f"FAIL ({r.fallback_error or 'threshold/contradiction'})"
 
-        rec_breakdown = f"{r.fallback_recovery_sec:.3f}s ({r.fallback_detection_overhead_sec:.2f}s+{r.fallback_execution_sec:.3f}s)"
+        rec_breakdown = (f"{r.fallback_modelled_recovery_sec:.3f}s ({r.fallback_timing_source}; switch estimate {r.fallback_detection_overhead_sec:.2f}s)"
+                         if r.fallback_modelled_recovery_sec is not None else "Unavailable")
         labor_cost_str = f"${r.fallback_api_cost_usd:.4f} / {r.fallback_human_effort_minutes:.2f}m (${r.fallback_labor_cost_usd:.4f})"
         lines.append(
             f"| {r.case_id} | {p_status} | {int(r.primary_concept_coverage * 100)}% ({r.primary_contradiction_count}) | "
@@ -1147,7 +1345,9 @@ def build_markdown_report(
             "",
             "> **Methodological & Local Governance Notice:** Automated concept coverage checks keyword presence and local polarity "
             "but does not replace human factual verification. Use `continuity_drill.py review` (or GUI Tab 3) to record structured "
-            "human verification ratings. Operational records stay in your local SQLite database without API keys.",
+            "human verification ratings. This report is a run-time snapshot; subsequent decisions are in the local review log and export. "
+            "Recovery is modelled, not observed end-to-end. Estimated, supplied and measured execution are stored separately. "
+            "Local evidence text may include sensitive output; review before sharing. API keys are not stored by the toolkit.",
             "",
         ]
     )
@@ -1161,7 +1361,20 @@ def run_drill(config: DrillConfig) -> DrillSummary:
     if not _is_number(config.staff_hourly_rate_usd) or float(config.staff_hourly_rate_usd) < 0.0:
         raise ValueError("staff_hourly_rate_usd must be a number >= 0.")
 
+    for endpoint in (config.primary_endpoint, config.fallback_endpoint):
+        if endpoint is not None:
+            validate_endpoint(endpoint)
+    if config.manual_timing_source not in ("reported", "stopwatch"):
+        raise ValueError("Invalid manual timing source.")
+    if not isinstance(config.retain_evidence_text, bool):
+        raise ValueError("retain_evidence_text must be boolean.")
+    paths = [config.pack_path.resolve(), config.db_path.resolve(), config.report_path.resolve()]
+    if len(set(paths)) != 3:
+        raise ValueError("Pack, database and report must be different files.")
     pack, pack_sha256 = load_and_validate_pack(config.pack_path)
+    if config.fallback_mode == "manual_interactive" and config.manual_responses is not None:
+        if set(config.manual_responses) != {case["case_id"] for case in pack["cases"]}:
+            raise ValueError("Supplied manual responses must match the complete selected drill pack.")
     thresholds = pack["acceptance_thresholds"]
     gov = pack.get("governance") or {}
     share_allowed = bool(gov.get("share_anonymized_summary", False))
@@ -1182,6 +1395,7 @@ def run_drill(config: DrillConfig) -> DrillSummary:
         )
         p_passed = (
             p_err is None
+            and p_words > 0
             and len(p_contra) == 0
             and p_words <= thresholds["max_summary_words"]
             and p_cov >= thresholds["min_required_concept_coverage"]
@@ -1224,6 +1438,7 @@ def run_drill(config: DrillConfig) -> DrillSummary:
             # staff labor time and cost are recorded and reported transparently alongside it.
             f_passed = (
                 f_err is None
+                and f_words > 0
                 and len(f_contra) == 0
                 and f_words <= thresholds["max_summary_words"]
                 and (f_cov or 0.0) >= thresholds["min_required_concept_coverage"]
@@ -1231,12 +1446,22 @@ def run_drill(config: DrillConfig) -> DrillSummary:
                 and f_api_cost <= thresholds["max_estimated_cost_usd_per_doc"]
             )
 
+        p_completed = p_err is None and p_words > 0
+        f_completed = f_err is None and f_words > 0 and f_ev != "ESTIMATED_ONLY"
+        if config.fallback_mode == "manual_interactive" and config.manual_responses is not None and config.manual_timing_source == "reported":
+            f_ev = "REPORTED_HUMAN_FALLBACK"
+        timing_source = ("estimated_only" if f_ev == "ESTIMATED_ONLY" else
+                         "unavailable" if f_err else
+                         "reported" if config.fallback_mode == "manual_interactive" and config.manual_responses is not None and config.manual_timing_source == "reported"
+                         else "measured_execution")
+        if f_ev != "ESTIMATED_ONLY":
+            f_status = "AUTOMATED_SCREENING_PASSED" if f_passed else "AUTOMATED_SCREENING_FAILED"
         results.append(
             CaseResult(
                 case_id=case["case_id"],
                 title=case["title"],
                 primary_evidence_type=p_ev,
-                primary_status="OK" if p_err is None else "ERROR",
+                primary_status="AUTOMATED_SCREENING_PASSED" if p_passed else "AUTOMATED_SCREENING_FAILED",
                 primary_error=p_err or "",
                 primary_word_count=p_words,
                 primary_concept_coverage=p_cov,
@@ -1265,6 +1490,20 @@ def run_drill(config: DrillConfig) -> DrillSummary:
                 fallback_labor_cost_usd=labor_cost,
                 fallback_cost_usd=total_fb_cost,
                 fallback_passed=f_passed,
+                source_text=case["text"] if config.retain_evidence_text else None,
+                source_sha256=text_sha256(case["text"]),
+                primary_output_text=p_sum if config.retain_evidence_text else None,
+                primary_output_sha256=text_sha256(p_sum) if isinstance(p_sum, str) else None,
+                fallback_output_text=f_sum if config.retain_evidence_text else None,
+                fallback_output_sha256=text_sha256(f_sum) if isinstance(f_sum, str) else None,
+                primary_task_completed=p_completed, fallback_task_completed=f_completed,
+                fallback_measured_execution_sec=round(f_exec_sec, 4) if timing_source == "measured_execution" else None,
+                fallback_reported_execution_sec=round(f_exec_sec, 4) if timing_source == "reported" else None,
+                fallback_estimated_execution_sec=round(f_exec_sec, 4) if timing_source == "estimated_only" else None,
+                fallback_estimated_switching_sec=detect_sec,
+                fallback_modelled_recovery_sec=total_rec_sec if timing_source != "unavailable" else None,
+                fallback_measured_end_to_end_sec=None,
+                fallback_timing_source=timing_source,
             )
         )
 
@@ -1285,14 +1524,27 @@ def run_drill(config: DrillConfig) -> DrillSummary:
 
     estimated_count = sum(1 for r in results if r.fallback_status == "NOT_TESTED_ESTIMATED")
 
+    def endpoint_metadata(ep):
+        if ep is None:
+            return None
+        # No API key, credential variable or request headers stored.
+        return {"model": ep.model, "url": ep.url, "timeout_sec": ep.timeout_sec,
+                "cost_per_1k_input_usd": ep.cost_per_1k_input_usd, "cost_per_1k_output_usd": ep.cost_per_1k_output_usd}
+    configuration = {"primary": config.primary_mode, "fallback": config.fallback_mode,
+                     "disruption": config.disruption, "primary_endpoint": endpoint_metadata(config.primary_endpoint),
+                     "fallback_endpoint": endpoint_metadata(config.fallback_endpoint),
+                     "estimated_switching_sec": config.failover_overhead_sec, "staff_hourly_rate_usd": config.staff_hourly_rate_usd,
+                     "retain_evidence_text": config.retain_evidence_text, "manual_timing_source": config.manual_timing_source}
+    metadata = {"tool_version": TOOL_VERSION, "evaluation_version": EVALUATION_VERSION,
+                "configuration": configuration, "configuration_sha256": text_sha256(json.dumps(configuration, sort_keys=True))}
     conn = init_db(config.db_path)
     conn.execute(
         """
         INSERT INTO drill_runs (
             run_id, timestamp_utc, pack_id, pack_sha256, share_anonymized_summary,
             primary_mode, disruption_mode, fallback_mode, total_cases,
-            primary_pass_count, fallback_pass_count, estimated_only_count, results_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            primary_pass_count, fallback_pass_count, estimated_only_count, results_json, metadata_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             run_id,
@@ -1307,7 +1559,8 @@ def run_drill(config: DrillConfig) -> DrillSummary:
             sum(1 for r in results if r.primary_passed),
             sum(1 for r in results if r.fallback_passed),
             estimated_count,
-            json.dumps([asdict(r) for r in results], indent=2),
+            json.dumps([asdict(r) for r in results], indent=2, allow_nan=False),
+            json.dumps(metadata, allow_nan=False),
         ),
     )
     conn.commit()
@@ -1357,7 +1610,7 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--primary-url", default="", help="Primary /v1/chat/completions URL (live mode).")
     parser.add_argument("--primary-model", default="", help="Primary model identifier (live mode).")
-    parser.add_argument("--primary-api-key-env", default="OPENAI_API_KEY", help="Env var holding primary API key.")
+    parser.add_argument("--primary-api-key-env", default="", help="Env var holding primary API key.")
     parser.add_argument("--primary-timeout", type=float, default=20.0, help="HTTP timeout in seconds.")
     parser.add_argument("--primary-cost-in", type=float, default=0.0, help="USD per 1,000 input tokens.")
     parser.add_argument("--primary-cost-out", type=float, default=0.0, help="USD per 1,000 output tokens.")
@@ -1386,6 +1639,7 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="Explicitly confirm that pack text is non-confidential before sending to a non-localhost API endpoint.",
     )
+    parser.add_argument("--no-retain-evidence-text", action="store_true", help="Store hashes only, disabling later human review of this run.")
     parser.add_argument("--db", default="local_records.db", help="Path to local SQLite provenance database.")
     parser.add_argument("--report", default="readiness_report.md", help="Output path for Markdown report.")
 
@@ -1408,12 +1662,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_hist.add_argument("--pack-id", default=None, help="Optional filter by pack_id.")
     p_hist.add_argument("--limit", type=int, default=15, help="Maximum rows to display.")
 
+    p_evidence = sub.add_parser("evidence", help="Inspect retained source and exact route output before review (local only).")
+    p_evidence.add_argument("--db", default="local_records.db")
+    p_evidence.add_argument("--run-id", required=True)
+    p_evidence.add_argument("--case-id", required=True)
+    p_evidence.add_argument("--route", choices=["primary", "fallback"], required=True)
     p_rev = sub.add_parser("review", help="Record a structured human factual verification audit for a case.")
     p_rev.add_argument("--db", default="local_records.db", help="Path to local SQLite database.")
     p_rev.add_argument("--run-id", required=True, help="Drill run_id to review.")
     p_rev.add_argument("--case-id", required=True, help="Case ID within the run.")
+    p_rev.add_argument("--route", required=True, choices=["primary", "fallback"])
+    p_rev.add_argument("--output-sha256", required=True, help="Exact digest from evidence command after inspecting source and output.")
     p_rev.add_argument("--task-completed", required=True, choices=["yes", "no"], help="Was the organizational task completed?")
-    p_rev.add_argument("--factual-fidelity", required=True, type=int, choices=[1, 2, 3, 4, 5], help="Factual accuracy rating (1=poor, 5=exact).")
+    p_rev.add_argument("--factual-fidelity", required=True, type=int, choices=[1, 2, 3, 4, 5], help="Fidelity rubric: " + "; ".join(f"{k}={v}" for k,v in FIDELITY_RUBRIC.items()))
     p_rev.add_argument("--contradictions", type=int, default=0, help="Number of factual contradictions observed.")
     p_rev.add_argument("--unsupported", type=int, default=0, help="Number of unsupported claims observed.")
     p_rev.add_argument("--omissions", default="", help="Description of any critical omissions.")
@@ -1441,6 +1702,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Export even if pack governance.share_anonymized_summary is false.",
     )
+    p_exp.add_argument("--override-reason", default="")
+    p_exp.add_argument("--authorized-role", default="")
     p_exp.add_argument("--output", default="shared_export.json", help="Output JSON file path.")
 
     return parser
@@ -1448,7 +1711,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> None:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    known_cmds = {"run", "validate", "history", "review", "compare", "export", "-h", "--help"}
+    known_cmds = {"run", "validate", "history", "evidence", "review", "compare", "export", "-h", "--help"}
     if raw_argv and raw_argv[0] not in known_cmds:
         raw_argv = ["run"] + raw_argv
 
@@ -1479,6 +1742,12 @@ def main(argv: Optional[List[str]] = None) -> None:
             )
         return
 
+    if args.command == "evidence":
+        evidence = get_review_evidence(Path(args.db), args.run_id, args.case_id, args.route)
+        print(json.dumps(evidence, indent=2, ensure_ascii=False))
+        print("Fidelity rubric:", json.dumps(FIDELITY_RUBRIC, ensure_ascii=False))
+        return
+
     if args.command == "review":
         rev = record_human_review(
             db_path=Path(args.db),
@@ -1491,7 +1760,7 @@ def main(argv: Optional[List[str]] = None) -> None:
             critical_omissions=args.omissions,
             human_agency_action=args.agency,
             reviewer_role=args.reviewer_role,
-            notes=args.notes,
+            notes=args.notes, route=args.route, output_sha256=args.output_sha256,
         )
         print(
             f"Recorded human review {rev['review_id']} for {rev['run_id']} / {rev['case_id']} "
@@ -1518,12 +1787,13 @@ def main(argv: Optional[List[str]] = None) -> None:
             args.run_id,
             Path(args.output),
             allow_override_governance=args.override_governance_opt_in,
+            override_reason=args.override_reason, authorized_role=args.authorized_role,
         )
         print(f"Exported reduced-disclosure summary for {args.run_id} to {args.output}")
         agg = bundle["aggregate_metrics"]
         print(
-            f"Aggregate: primary {agg['primary_pass_count']}/{agg['total_cases']}, "
-            f"verified fallback {agg['verified_fallback_pass_count']}/{agg['total_cases']} "
+            f"Aggregate: primary {agg['primary_automated_screening_pass_count']}/{agg['total_cases']}, "
+            f"fallback screening {agg['fallback_automated_screening_pass_count']}/{agg['total_cases']} "
             f"(estimated-only: {agg['estimated_only_cases']})"
         )
         return
@@ -1567,11 +1837,12 @@ def main(argv: Optional[List[str]] = None) -> None:
                 failover_overhead_sec=args.failover_overhead_sec,
                 staff_hourly_rate_usd=args.staff_hourly_rate_usd,
                 confirm_external_transmission=args.confirm_external_transmission,
+                retain_evidence_text=not args.no_retain_evidence_text,
             )
         )
         print(f"Completed drill {summary.run_id}")
         print(f"Primary passed:           {summary.primary_passed}/{summary.total_cases}")
-        print(f"Verified fallback passed: {summary.fallback_passed}/{summary.total_cases} (estimated-only: {summary.estimated_only_cases})")
+        print(f"Fallback automated screening passed: {summary.fallback_passed}/{summary.total_cases} (estimated-only: {summary.estimated_only_cases})")
         print(f"Local provenance saved to: {summary.db_path}")
         print(f"Plain-language report saved to: {summary.report_path}")
 

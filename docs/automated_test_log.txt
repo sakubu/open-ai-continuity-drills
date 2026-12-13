@@ -1,0 +1,33 @@
+Corrected v0.1.0 package; Linux / Python 3.13.5
+Command: python -W error::ResourceWarning -m unittest discover -s tests -v
+
+test_external_api_requires_confirmation_gate (test_continuity_drill.ContinuityDrillTests.test_external_api_requires_confirmation_gate)
+Regression test for Finding 4.3: non-localhost API calls require explicit consent. ... ok
+test_live_http_drift_compare_pack_mismatch_and_governance_export (test_continuity_drill.ContinuityDrillTests.test_live_http_drift_compare_pack_mismatch_and_governance_export) ... ok
+test_manual_template_never_gets_fake_100_pass (test_continuity_drill.ContinuityDrillTests.test_manual_template_never_gets_fake_100_pass)
+Regression test for Finding 4.2: manual_template is unverified and must not pass. ... ok
+test_multilingual_offline_and_manual_interactive_with_human_review (test_continuity_drill.ContinuityDrillTests.test_multilingual_offline_and_manual_interactive_with_human_review) ... ok
+test_negation_contradiction_false_positive_prevention (test_continuity_drill.ContinuityDrillTests.test_negation_contradiction_false_positive_prevention)
+Regression test for Finding 4.1: negated required concepts must not score 100%. ... ok
+test_negative_manual_timing_rejected (test_continuity_drill.ContinuityDrillTests.test_negative_manual_timing_rejected)
+Regression test for Finding 4.5: negative elapsed seconds must raise ValueError. ... ok
+test_pack_validation_strict_types_and_pii_scan (test_continuity_drill.ContinuityDrillTests.test_pack_validation_strict_types_and_pii_scan) ... ok
+test_all_scenarios_and_multilingual_offline (test_evidence_integrity.EvidenceIntegrityTests.test_all_scenarios_and_multilingual_offline) ... ok
+test_compare_discloses_configuration_changes (test_evidence_integrity.EvidenceIntegrityTests.test_compare_discloses_configuration_changes) ... ok
+test_empty_primary_and_manual_cannot_pass_zero_threshold (test_evidence_integrity.EvidenceIntegrityTests.test_empty_primary_and_manual_cannot_pass_zero_threshold) ... ok
+test_endpoint_config_rejects_bad_values (test_evidence_integrity.EvidenceIntegrityTests.test_endpoint_config_rejects_bad_values) ... ok
+test_exact_route_evidence_hashes_and_config (test_evidence_integrity.EvidenceIntegrityTests.test_exact_route_evidence_hashes_and_config) ... ok
+test_export_requires_audited_override_and_no_raw_evidence (test_evidence_integrity.EvidenceIntegrityTests.test_export_requires_audited_override_and_no_raw_evidence) ... ok
+test_hash_only_and_estimated_runs_not_reviewable (test_evidence_integrity.EvidenceIntegrityTests.test_hash_only_and_estimated_runs_not_reviewable) ... ok
+test_legacy_database_migration_preserves_unbound_review (test_evidence_integrity.EvidenceIntegrityTests.test_legacy_database_migration_preserves_unbound_review) ... ok
+test_mixed_post_negation_and_not_only (test_evidence_integrity.EvidenceIntegrityTests.test_mixed_post_negation_and_not_only) ... ok
+test_redirect_never_forwards_auth_or_document (test_evidence_integrity.EvidenceIntegrityTests.test_redirect_never_forwards_auth_or_document) ... ok
+test_review_decisions_do_not_overwrite_screening (test_evidence_integrity.EvidenceIntegrityTests.test_review_decisions_do_not_overwrite_screening) ... ok
+test_review_event_counts_and_latest_decision (test_evidence_integrity.EvidenceIntegrityTests.test_review_event_counts_and_latest_decision) ... ok
+test_tampered_output_cannot_be_reviewed_or_counted (test_evidence_integrity.EvidenceIntegrityTests.test_tampered_output_cannot_be_reviewed_or_counted) ... ok
+test_timing_separation (test_evidence_integrity.EvidenceIntegrityTests.test_timing_separation) ... ok
+
+----------------------------------------------------------------------
+Ran 21 tests in 2.219s
+
+OK

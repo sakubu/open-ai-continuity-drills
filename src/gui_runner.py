@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Open AI Continuity Drills - Desktop Application (Tkinter, Standard Library, v0.1)
+Open AI Continuity Drills - Desktop Application (Tkinter, Standard Library, v0.1.0)
 
 Tabs:
   1. Run Continuity Drill: Validate & run simulated or live OpenAI-compatible drills
@@ -22,7 +22,7 @@ import threading
 import time
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, scrolledtext, ttk
+from tkinter import filedialog, messagebox, scrolledtext, ttk, simpledialog
 
 SRC_DIR = Path(__file__).resolve().parent
 if str(SRC_DIR) not in sys.path:
@@ -30,6 +30,9 @@ if str(SRC_DIR) not in sys.path:
 
 from continuity_drill import (  # noqa: E402
     TOOL_VERSION,
+    FIDELITY_RUBRIC,
+    get_review_evidence,
+    review_statistics,
     DrillConfig,
     EndpointConfig,
     compare_runs,
@@ -60,7 +63,7 @@ class ContinuityDrillApp(tk.Tk):
         self.primary_mode_var = tk.StringVar(value="simulate")
         self.primary_url_var = tk.StringVar(value="http://localhost:11434/v1/chat/completions")
         self.primary_model_var = tk.StringVar(value="llama3.2")
-        self.primary_key_env_var = tk.StringVar(value="OPENAI_API_KEY")
+        self.primary_key_env_var = tk.StringVar(value="")
         self.primary_cost_in_var = tk.StringVar(value="0.00015")
         self.primary_cost_out_var = tk.StringVar(value="0.00060")
         self.disruption_var = tk.StringVar(value="outage")
@@ -75,9 +78,10 @@ class ContinuityDrillApp(tk.Tk):
         self.failover_overhead_var = tk.StringVar(value="0.0")
         self.staff_rate_var = tk.StringVar(value="0.0")
         self.confirm_external_var = tk.BooleanVar(value=False)
+        self.retain_evidence_var = tk.BooleanVar(value=True)
 
         self.status_var = tk.StringVar(
-            value="Ready. Use public or synthetic drill packs; API keys are read only from environment variables."
+            value="Ready. Public/synthetic packs only; evidence text stored locally by default. Pattern checks cannot guarantee privacy."
         )
 
         # Tab 2 state
@@ -93,12 +97,15 @@ class ContinuityDrillApp(tk.Tk):
         self.rev_run_id_var = tk.StringVar()
         self.rev_case_id_var = tk.StringVar()
         self.rev_role_var = tk.StringVar(value="Program Coordinator")
-        self.rev_completed_var = tk.StringVar(value="yes")
-        self.rev_fidelity_var = tk.StringVar(value="5")
+        self.rev_route_var = tk.StringVar(value="fallback")
+        self.rev_evidence = None
+        self.rev_inspected_var = tk.BooleanVar(value=False)
+        self.rev_completed_var = tk.StringVar(value="")
+        self.rev_fidelity_var = tk.StringVar(value="")
         self.rev_contra_var = tk.StringVar(value="0")
         self.rev_unsup_var = tk.StringVar(value="0")
         self.rev_omissions_var = tk.StringVar(value="")
-        self.rev_agency_var = tk.StringVar(value="approved")
+        self.rev_agency_var = tk.StringVar(value="")
         self.rev_notes_var = tk.StringVar(value="")
 
         self._build_ui()
@@ -212,7 +219,7 @@ class ContinuityDrillApp(tk.Tk):
         fb_combo.grid(row=0, column=1, sticky=tk.W, pady=2)
         fb_combo.bind("<<ComboboxSelected>>", lambda _e: self._toggle_endpoint_fields())
 
-        ttk.Label(fallback_frame, text="Detect/Switch (s):").grid(row=0, column=2, sticky=tk.W, padx=(12, 6), pady=2)
+        ttk.Label(fallback_frame, text="Est. switch (s):").grid(row=0, column=2, sticky=tk.W, padx=(12, 6), pady=2)
         ttk.Entry(fallback_frame, textvariable=self.failover_overhead_var, width=12).grid(row=0, column=3, sticky=tk.W, pady=2)
 
         ttk.Label(fallback_frame, text="Fallback URL:").grid(row=1, column=0, sticky=tk.W, padx=(0, 6), pady=2)
@@ -245,6 +252,8 @@ class ContinuityDrillApp(tk.Tk):
             variable=self.confirm_external_var,
         ).grid(row=4, column=0, columnspan=4, sticky=tk.W, pady=(4, 0))
 
+        ttk.Checkbutton(fallback_frame, text="Retain source and exact outputs locally for human review (untick for hashes only)",
+                        variable=self.retain_evidence_var).grid(row=5, column=0, columnspan=4, sticky=tk.W)
         btn_bar = ttk.Frame(self.tab_run)
         btn_bar.pack(fill=tk.X, pady=(0, 6))
         self.run_btn = ttk.Button(btn_bar, text="Run Continuity Drill", command=self._on_run)
@@ -288,10 +297,12 @@ class ContinuityDrillApp(tk.Tk):
 
     def _load_manual_pack(self) -> None:
         try:
-            pack, _ = load_and_validate_pack(Path(self.pack_var.get().strip()))
+            pack, pack_hash = load_and_validate_pack(Path(self.pack_var.get().strip()))
         except Exception as exc:
             messagebox.showerror("Invalid Pack", str(exc))
             return
+        self.manual_pack_hash = pack_hash
+        self.manual_pack_path = Path(self.pack_var.get().strip()).resolve()
         self.manual_pack = pack
         self.manual_case_idx = 0
         self.manual_responses = {}
@@ -341,20 +352,22 @@ class ContinuityDrillApp(tk.Tk):
         if not self.manual_pack or self.manual_start_time is None:
             return
         elapsed = max(time.perf_counter() - self.manual_start_time, 0.01)
-        self.timer_running = False
         case = self.manual_pack["cases"][self.manual_case_idx]
         text = self.manual_input_box.get("1.0", tk.END).strip()
         if not text:
             messagebox.showwarning("Empty Summary", "Please enter a manual summary before saving.")
-            self.timer_running = True
-            self._tick_timer()
             return
+        self.timer_running = False
         self.manual_responses[case["case_id"]] = (text, round(elapsed, 3))
         self.manual_case_idx += 1
         self._display_manual_case()
 
     def _finish_manual_drill(self) -> None:
         try:
+            path = Path(self.pack_var.get().strip()).resolve()
+            _, current_hash = load_and_validate_pack(path)
+            if path != self.manual_pack_path or current_hash != self.manual_pack_hash:
+                raise ValueError("Pack changed during manual rehearsal; reload the pack and restart.")
             summary = run_drill(
                 DrillConfig(
                     pack_path=Path(self.pack_var.get().strip()),
@@ -364,6 +377,8 @@ class ContinuityDrillApp(tk.Tk):
                     db_path=Path(self.db_var.get().strip() or "local_records.db"),
                     report_path=Path(self.report_var.get().strip() or "readiness_report.md"),
                     manual_responses=self.manual_responses,
+                    manual_timing_source="stopwatch",
+                    retain_evidence_text=bool(self.retain_evidence_var.get()),
                     failover_overhead_sec=float(self.failover_overhead_var.get() or 0.0),
                     staff_hourly_rate_usd=float(self.staff_rate_var.get() or 0.0),
                 )
@@ -372,11 +387,11 @@ class ContinuityDrillApp(tk.Tk):
             self.output_box.insert(tk.END, summary.report_markdown)
             self._refresh_history()
             self.status_var.set(
-                f"Manual drill saved ({summary.run_id}): Verified fallback {summary.fallback_passed}/{summary.total_cases} passed."
+                f"Manual drill saved ({summary.run_id}): Fallback screening {summary.fallback_passed}/{summary.total_cases} passed."
             )
             messagebox.showinfo(
                 "Manual Rehearsal Complete",
-                f"Saved report to {summary.report_path}.\nVerified fallback passed: {summary.fallback_passed}/{summary.total_cases}.",
+                f"Saved report to {summary.report_path}.\nFallback screening passed: {summary.fallback_passed}/{summary.total_cases}.",
             )
         except Exception as exc:
             messagebox.showerror("Manual Drill Error", str(exc))
@@ -430,14 +445,69 @@ class ContinuityDrillApp(tk.Tk):
         ttk.Label(form, text="Audit Notes:").grid(row=6, column=0, sticky=tk.W, padx=(0, 6), pady=2)
         ttk.Entry(form, textvariable=self.rev_notes_var).grid(row=6, column=1, columnspan=3, sticky=tk.EW, pady=2)
 
-        ttk.Button(form, text="Save Human Verification Audit", command=self._save_human_review).grid(
-            row=7, column=0, columnspan=2, sticky=tk.W, pady=(6, 0)
-        )
+        ttk.Label(form, text="Route:").grid(row=7, column=0, sticky=tk.W, pady=2)
+        route_combo = ttk.Combobox(form, textvariable=self.rev_route_var, values=["primary", "fallback"], state="readonly", width=12)
+        route_combo.grid(row=7, column=1, sticky=tk.W)
+        ttk.Button(form, text="Inspect Evidence", command=self._display_review_evidence).grid(row=7, column=2, sticky=tk.W)
+        ttk.Button(form, text="Fidelity rubric", command=lambda: messagebox.showinfo("Factual fidelity rubric", "\n".join(f"{k}: {v}" for k,v in FIDELITY_RUBRIC.items()))).grid(row=7, column=3, sticky=tk.W)
+        ttk.Checkbutton(form, text="I inspected the exact source and route output shown below", variable=self.rev_inspected_var).grid(row=8, column=0, columnspan=3, sticky=tk.W)
+        self.review_save_btn = ttk.Button(form, text="Save Review", command=self._save_human_review, state=tk.DISABLED)
+        self.review_save_btn.grid(row=8, column=3, sticky=tk.W, pady=2)
+        evidence_frame = ttk.Frame(self.tab_review)
+        evidence_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
+        evidence_frame.columnconfigure(0, weight=1, uniform="evidence")
+        evidence_frame.columnconfigure(1, weight=1, uniform="evidence")
+        evidence_frame.rowconfigure(0, weight=1)
+        self.evidence_boxes = []
+        for col, label in enumerate(("Original source (local)", "Exact route output (local)")):
+            pane = ttk.LabelFrame(evidence_frame, text=label, padding=4)
+            pane.grid(row=0, column=col, sticky=tk.NSEW, padx=2)
+            box = scrolledtext.ScrolledText(pane, wrap=tk.WORD, height=8, width=35, state=tk.DISABLED)
+            box.pack(fill=tk.BOTH, expand=True)
+            self.evidence_boxes.append(box)
+        self.evidence_status_var = tk.StringVar(value="Load a run, select a case and route, then inspect evidence.")
+        ttk.Label(self.tab_review, textvariable=self.evidence_status_var, wraplength=850).pack(fill=tk.X)
+        self.rev_case_combo.bind("<<ComboboxSelected>>", lambda event: self._display_review_evidence())
+        route_combo.bind("<<ComboboxSelected>>", lambda event: self._display_review_evidence())
+        self.rev_run_id_var.trace_add("write", lambda *args: self._clear_review_evidence())
+        self.db_var.trace_add("write", lambda *args: self._clear_review_evidence())
 
         rev_log_frame = ttk.LabelFrame(self.tab_review, text="Recorded Human Verification Audits for Run", padding=6)
         rev_log_frame.pack(fill=tk.BOTH, expand=True)
-        self.review_output = scrolledtext.ScrolledText(rev_log_frame, wrap=tk.WORD, font=("Courier", 10))
+        self.review_output = scrolledtext.ScrolledText(rev_log_frame, wrap=tk.WORD, font=("Courier", 10), height=6)
         self.review_output.pack(fill=tk.BOTH, expand=True)
+
+    def _clear_review_evidence(self) -> None:
+        self.rev_evidence = None
+        self.rev_inspected_var.set(False)
+        self.rev_completed_var.set("")
+        self.rev_fidelity_var.set("")
+        self.rev_agency_var.set("")
+        self.rev_contra_var.set("0")
+        self.rev_unsup_var.set("0")
+        self.rev_omissions_var.set("")
+        self.rev_notes_var.set("")
+        self.review_save_btn.configure(state=tk.DISABLED)
+        for box in self.evidence_boxes:
+            box.configure(state=tk.NORMAL)
+            box.delete("1.0", tk.END)
+            box.configure(state=tk.DISABLED)
+        self.evidence_status_var.set("No evidence selected.")
+
+    def _display_review_evidence(self) -> None:
+        self._clear_review_evidence()
+        try:
+            evidence = get_review_evidence(Path(self.db_var.get().strip()), self.rev_run_id_var.get().strip(),
+                                           self.rev_case_id_var.get(), self.rev_route_var.get())
+            self.rev_evidence = evidence
+            for box, text in zip(self.evidence_boxes, (evidence["source_text"], evidence["output_text"])):
+                box.configure(state=tk.NORMAL)
+                box.insert(tk.END, text)
+                box.configure(state=tk.DISABLED)
+            self.evidence_status_var.set(f"{evidence['evidence_type']} | {evidence['screening_status']} | SHA-256 {evidence['output_sha256'][:16]}…")
+            self.review_save_btn.configure(state=tk.NORMAL)
+        except Exception as exc:
+            self.evidence_status_var.set(str(exc))
 
     def _load_review_cases(self) -> None:
         run_id = self.rev_run_id_var.get().strip()
@@ -449,16 +519,26 @@ class ContinuityDrillApp(tk.Tk):
             run = load_run_by_id(db_path, run_id)
             cids = [r["case_id"] for r in run["results"]]
             self.rev_case_combo["values"] = cids
-            if cids:
+            if cids and self.rev_case_id_var.get() not in cids:
                 self.rev_case_id_var.set(cids[0])
             reviews = get_human_reviews(db_path, run_id)
             self.review_output.delete("1.0", tk.END)
-            self.review_output.insert(tk.END, json.dumps(reviews, indent=2) if reviews else "No human reviews recorded yet for this run.")
+            stats = review_statistics(run, reviews)
+            stats.pop("route_decisions")
+            stats.pop("reviewable_route_keys")
+            self.review_output.insert(tk.END, json.dumps(stats, indent=2) + "\n\nReview events:\n" + json.dumps(reviews, indent=2))
+            self._display_review_evidence()
         except Exception as exc:
             messagebox.showerror("Load Error", str(exc))
 
     def _save_human_review(self) -> None:
         try:
+            if not self.rev_inspected_var.get() or not self.rev_evidence:
+                raise ValueError("Inspect and acknowledge the exact evidence first.")
+            if self.rev_completed_var.get() not in ("yes", "no") or not self.rev_fidelity_var.get() or not self.rev_agency_var.get():
+                raise ValueError("Choose completion, fidelity score and agency decision explicitly.")
+            if (self.rev_evidence["run_id"], self.rev_evidence["case_id"], self.rev_evidence["route"]) != (self.rev_run_id_var.get().strip(), self.rev_case_id_var.get(), self.rev_route_var.get()):
+                raise ValueError("Selection changed; reload evidence before reviewing.")
             db_path = Path(self.db_var.get().strip() or "local_records.db")
             rev = record_human_review(
                 db_path=db_path,
@@ -472,6 +552,7 @@ class ContinuityDrillApp(tk.Tk):
                 human_agency_action=self.rev_agency_var.get(),
                 reviewer_role=self.rev_role_var.get(),
                 notes=self.rev_notes_var.get(),
+                route=self.rev_route_var.get(), output_sha256=self.rev_evidence["output_sha256"],
             )
             self._load_review_cases()
             self.status_var.set(f"Saved human audit {rev['review_id']} for {rev['case_id']}.")
@@ -494,7 +575,7 @@ class ContinuityDrillApp(tk.Tk):
             "timestamp_utc": "Timestamp (UTC)",
             "disruption_mode": "Disruption",
             "primary": "Primary Pass",
-            "fallback": "Verified FB",
+            "fallback": "FB screening",
             "pack_id": "Pack ID",
         }
         widths = {"run_id": 215, "timestamp_utc": 150, "disruption_mode": 100, "primary": 95, "fallback": 105, "pack_id": 215}
@@ -566,6 +647,7 @@ class ContinuityDrillApp(tk.Tk):
         db_path = Path(self.db_var.get().strip())
         run = load_run_by_id(db_path, run_id)
         override = False
+        reason = role = ""
         if not bool(run.get("share_anonymized_summary", 0)):
             override = messagebox.askyesno(
                 "Governance Opt-In Required",
@@ -573,6 +655,11 @@ class ContinuityDrillApp(tk.Tk):
                 "Do you want to override this governance preference after manual review?",
             )
             if not override:
+                return
+            role = simpledialog.askstring("Authorization", "Your authorized organizational role:", parent=self) or ""
+            reason = simpledialog.askstring("Reason", "Why is this override authorized? (local audit log only)", parent=self) or ""
+            if not role.strip() or not reason.strip():
+                messagebox.showinfo("Export cancelled", "Role and reason are required.")
                 return
 
         out_path = filedialog.asksaveasfilename(
@@ -584,7 +671,7 @@ class ContinuityDrillApp(tk.Tk):
         if not out_path:
             return
         try:
-            bundle = export_anonymized_summary(db_path, run_id, Path(out_path), allow_override_governance=override)
+            bundle = export_anonymized_summary(db_path, run_id, Path(out_path), allow_override_governance=override, override_reason=reason, authorized_role=role)
             self.history_output.delete("1.0", tk.END)
             self.history_output.insert(tk.END, json.dumps(bundle, indent=2))
             self.status_var.set(f"Exported sanitized summary to {Path(out_path).name}")
@@ -681,6 +768,7 @@ class ContinuityDrillApp(tk.Tk):
                 failover_overhead_sec=float(self.failover_overhead_var.get() or 0.0),
                 staff_hourly_rate_usd=float(self.staff_rate_var.get() or 0.0),
                 confirm_external_transmission=bool(self.confirm_external_var.get()),
+                retain_evidence_text=bool(self.retain_evidence_var.get()),
             )
         except ValueError as exc:
             messagebox.showerror("Invalid Numeric Input", str(exc))
@@ -705,7 +793,7 @@ class ContinuityDrillApp(tk.Tk):
         self._refresh_history()
         self.status_var.set(
             f"Done ({summary.run_id}): Primary {summary.primary_passed}/{summary.total_cases} | "
-            f"Verified Fallback {summary.fallback_passed}/{summary.total_cases} — saved to {summary.report_path.name}"
+            f"Fallback screening {summary.fallback_passed}/{summary.total_cases} — saved to {summary.report_path.name}"
         )
         self.run_btn.configure(state=tk.NORMAL)
 

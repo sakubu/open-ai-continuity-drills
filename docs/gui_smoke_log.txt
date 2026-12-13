@@ -1,0 +1,1 @@
+GUI smoke test PASSED: offline run, evidence display, scripted review save, unavailable primary route rejection.

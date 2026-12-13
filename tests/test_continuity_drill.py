@@ -16,6 +16,11 @@ from continuity_drill import (  # noqa: E402
     evaluate_summary,
     export_anonymized_summary,
     get_human_reviews,
+    get_review_evidence,
+    review_statistics,
+    load_run_by_id,
+    validate_endpoint,
+    call_openai_compatible_endpoint,
     list_runs,
     load_and_validate_pack,
     record_human_review,
@@ -190,6 +195,7 @@ class ContinuityDrillTests(unittest.TestCase):
             unsupported_claims_observed=0,
             human_agency_action="approved",
             reviewer_role="Community Coordinator",
+            route="fallback", output_sha256=summary.results[0].fallback_output_sha256,
         )
         self.assertEqual(rev["factual_fidelity_score"], 5)
         reviews = get_human_reviews(self.db_path, summary.run_id)
@@ -283,7 +289,8 @@ class ContinuityDrillTests(unittest.TestCase):
 
             # Allowed when explicitly overridden; raw pack_id, case_id, URLs, and model names must be stripped
             bundle = export_anonymized_summary(
-                self.db_path, run2.run_id, export_path, allow_override_governance=True
+                self.db_path, run2.run_id, export_path, allow_override_governance=True,
+                override_reason="Synthetic test export", authorized_role="Test coordinator"
             )
             raw_export = export_path.read_text(encoding="utf-8")
             self.assertEqual(bundle["disclosure_level"], "reduced_disclosure_sanitized")

@@ -13,3 +13,9 @@ shared_export.json
 .venv/
 venv/
 .DS_Store
+!sample_output/*.md
+!sample_output/*.json
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm

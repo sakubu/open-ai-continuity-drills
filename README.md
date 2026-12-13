@@ -1,133 +1,141 @@
-# Open AI Continuity Drills for Small Organizations (v0.1)
+# Open AI Continuity Drills for Small Organizations — v0.1.0
 
-**Make AI dependence testable:** A local-first, zero-dependency Python 3 toolkit (CLI + 4-tab Tkinter desktop application) that helps small educational nonprofits rehearse losing an AI provider—due to API outage, model deprecation, silent quality drift, or price spike—and evaluate whether their essential public-document summarization workflows can continue under local human control.
+**Make AI dependence testable.** An open-source, local-first Python toolkit (CLI and four-tab Tkinter desktop application) for rehearsing disruption of AI-assisted public educational document summarization. Compare a primary route with a local, alternative AI or manual fallback using organization-defined thresholds, and retain a traceable record for human review.
 
-> **Project Context:** Developed as an open-source working prototype alongside a 2027–2028 Mozilla Foundation Fellowship proposal under *Shared Security and Audit Infrastructure for Small Organizations*.
+Project context: working prototype associated with a proposed Mozilla Foundation Fellowship 2027–2028 project under *Shared Security and Audit Infrastructure for Small Organizations*. This is not a certified auditing instrument or an independently validated field deployment.
 
----
+## v0.1.0 — Initial release baseline
 
-## Methodological Integrity & Technical Reliability(v0.1 )
+This release establishes the current prototype as the v0.1.0 baseline. It retains the features and corrections developed in earlier prototype builds (through v0.3.2). The version reset does not remove functionality or rewrite earlier development records. See [CHANGELOG.md](CHANGELOG.md) and [docs/VALIDATION.md](docs/VALIDATION.md) for the correction record and validation scope.
 
- **v0.1** implements five core safeguards:
+- Non-empty text is required for a route to pass screening, even at a zero coverage threshold. Mixed polarity, common post-concept negation and “not only” constructions are screened more carefully.
+- The local database retains the original source and exact route outputs with SHA-256 digests by default. Choose hash-only retention if you do not wish to store the texts; later evidence review of that run is unavailable.
+- Human reviewers select the exact case and route, inspect the evidence side by side, explicitly acknowledge inspection, and record a rubric-based decision. Reviews do not overwrite automated screening results. Counts distinguish review events from distinct cases and latest route decisions.
+- Measured execution, supplied elapsed time, estimated execution, estimated switching overhead and modelled recovery are separate fields. Actual end-to-end recovery is **not measured by this release** and is recorded as unavailable (`null`).
+- External endpoints require HTTPS and explicit transmission consent; loopback HTTP is supported. Redirects are blocked, prices and timeouts are validated, and credential environment variable names must be deliberately specified for authenticated endpoints.
+- Reduced-disclosure exports exclude source/output texts and review notes. An override of a pack's sharing preference requires an authorized role and reason recorded locally. These are self-reported governance declarations, not identity authentication.
+- Run metadata records toolkit, evaluation and configuration provenance. Comparisons warn when configurations or evaluation methods differ; these are not proof of provider drift.
 
-1. **Polarity-Aware Concept & Contradiction Screening (`evaluate_summary`):** Prevents negated statements (e.g., *"The workshop is NOT free"*) from receiving 100% concept coverage by checking local English, German, and French negation context and flagging polarity contradictions.
-2. **Honest Separation of Measured, Simulated & Estimated Outcomes:** Estimated manual procedures (`manual_template`) receive `NOT_TESTED_ESTIMATED` (`N/A` coverage) and **never** contribute to verified pass rates until a real timed human task (`manual_interactive`) is completed.
-3. **Structured Human Factual Verification Rubric (`review` CLI + GUI Tab 3):** Records human audit judgments across organizational task completion, factual fidelity (1–5), contradictions, unsupported claims, critical omissions, and human agency actions (`approved`, `corrected`, `rejected`, `switched_to_manual`) without needing another AI model.
-4. **Strict Schema, Timing & External-API Safeguards:** Rejects booleans disguised as integers, enforces string/numeric schema types, scans packs for accidental emails/IBANs/confidentiality markings, rejects negative manual timings, requires explicit confirmation before sending pack text to non-localhost API endpoints, and blocks `compare` across mismatched pack SHA-256 hashes by default.
-5. **Governance-Enforced Reduced-Disclosure Export (`export`):** Enforces `governance.share_anonymized_summary` opt-in by default and pseudonymizes `pack_id` and `case_id`s alongside stripping local paths, endpoint URLs, model names, and API keys.
+## Quick start
 
----
+Requires Python 3.10 or later with SQLite support. The desktop interface additionally needs Tkinter (included in standard Windows Python installations; some Linux distributions require the separate Tk package). No third-party Python packages are needed for the toolkit or its automated tests.
 
-## Methodological & Data-Protection Boundaries
+### Windows desktop
 
-* **Automated screening is not factual proof:** Keyword and polarity checks catch omissions and direct negations, but human verification (`review`) remains essential to verify dates, amounts, and subtle meaning shifts.
-* **Classification labels are organizational assertions:** Restricting packs to `public` or `synthetic` texts plus heuristic PII scans reduces risk, but organizations remain responsible for ensuring no confidential records are placed in drill packs.
-* **Reduced-disclosure export vs. absolute anonymization:** Exported JSON files strip raw pack/case IDs, URLs, file paths, and credentials, but aggregate metrics are still inspectable and should be reviewed locally before sharing.
+1. Extract the complete ZIP to a writable folder (do not launch from inside the archive).
+2. Install Python 3 with Tcl/Tk support if not already installed; Python from https://www.python.org/downloads/ is suitable.
+3. Double-click `Start_Windows.bat`, or open a terminal in the extracted project directory and run `py -3 src/gui_runner.py`.
+4. On Tab 1, use the supplied English example pack, simulation mode and local extractive fallback. Click **Run Continuity Drill**. No account, external API or internet connection is necessary for this offline example.
+5. On Tab 3, load the run and choose a case and the fallback route. Inspect the source and output, acknowledge inspection, select the rubric ratings and record the decision. For an outage simulation, there is no primary output to review.
+6. Use Tab 4 to inspect run history, compare runs or export a reduced-disclosure JSON file. The supplied packs opt out of sharing by default.
 
----
+### Linux / macOS desktop
 
-## Repository Structure
+From the extracted project directory:
 
-```text
-open-ai-continuity-drills/
-├── README.md
-├── LICENSE                                  # MIT License
-├── .gitignore
-├── .github/workflows/ci.yml                 # Automated GitHub Actions CI test workflow
-├── schema/
-│   └── drill_pack.schema.json               # Portable JSON Schema (v0.1.0)
-├── examples/
-│   ├── edu_summary_drill_pack.json          # English synthetic educational pack (3 cases)
-│   └── multilingual_de_fr_drill_pack.json   # Germany & Burundi pilot context pack (DE/FR)
-├── src/
-│   ├── continuity_drill.py                  # Zero-dependency CLI & core engine (v0.3.1)
-│   └── gui_runner.py                        # 4-tab Tkinter desktop application (v0.3.1)
-├── tests/
-│   └── test_continuity_drill.py             # 7 automated unit & regression tests
-└── sample_output/
-    ├── sample_readiness_report.md           # Example outage drill report
-    ├── sample_comparison_report.md          # Example silent-drift regression comparison
-    └── sample_reduced_disclosure_export.json # Example reduced-disclosure export bundle
-```
-
----
-
-## Quick Start (Zero External Dependencies)
-
-Requires **Python 3.9+** (standard library only—no `pip install` needed).
-
-### Option A: Launch the Standalone 4-Tab Desktop GUI
 ```bash
 python3 src/gui_runner.py
 ```
-Includes four tabs: **1. Run Continuity Drill**, **2. Timed Manual Fallback**, **3. Human Factual Verification**, and **4. History, Drift Compare & Export**.
 
-### Option B: Command-Line Workflows
+If Tkinter cannot be imported, install your operating system's Tkinter/Tcl-Tk support. Native Windows and macOS desktop behavior has not been tested for this release.
 
-**1. Validate a drill pack (schema + privacy scan):**
+### CLI examples
+
+All commands below are run from the project directory. On Windows, replace `python3` with `py -3` if needed. Replace angle-bracketed placeholders with actual values (do not include the angle brackets).
+
+Validate the supplied pack:
+
 ```bash
 python3 src/continuity_drill.py validate --pack examples/edu_summary_drill_pack.json
 ```
 
-**2. Rehearse a provider outage against the offline local fallback (with failover overhead & labor rate disclosure):**
+Run an offline outage rehearsal:
+
 ```bash
-python3 src/continuity_drill.py run \
-  --pack examples/edu_summary_drill_pack.json \
-  --simulate-disruption outage \
-  --fallback local_extractive \
-  --failover-overhead-sec 1.0 \
-  --staff-hourly-rate-usd 25.0 \
-  --db local_records.db \
-  --report readiness_report.md
+python3 src/continuity_drill.py run --pack examples/edu_summary_drill_pack.json --simulate-disruption outage --fallback local_extractive --failover-overhead-sec 1 --db local_records.db --report readiness_report.md
 ```
 
-**3. Record a structured human factual verification audit:**
+Inspect an actual output and its source before reviewing:
+
 ```bash
-python3 src/continuity_drill.py review \
-  --db local_records.db \
-  --run-id <RUN_ID> \
-  --case-id EDU-001 \
-  --task-completed yes \
-  --factual-fidelity 5 \
-  --contradictions 0 \
-  --unsupported 0 \
-  --agency approved \
-  --reviewer-role "Program Coordinator"
+python3 src/continuity_drill.py evidence --db local_records.db --run-id <RUN_ID> --case-id EDU-001 --route fallback
 ```
 
-**4. Run a live OpenAI-compatible baseline check (requires explicit `--confirm-external-transmission` for remote endpoints):**
+Only after personally inspecting both texts, record your actual decision. The following illustrates the syntax for an approved output, not a recommended rating for any unexamined summary:
+
 ```bash
-export OPENAI_API_KEY="your-key-here"
-python3 src/continuity_drill.py run \
-  --pack examples/edu_summary_drill_pack.json \
-  --primary-mode openai_compatible \
-  --primary-url https://api.openai.com/v1/chat/completions \
-  --primary-model gpt-4o-mini \
-  --primary-cost-in 0.00015 --primary-cost-out 0.0006 \
-  --confirm-external-transmission \
-  --simulate-disruption none \
-  --fallback openai_compatible \
-  --fallback-url http://localhost:11434/v1/chat/completions \
-  --fallback-model llama3.2 \
-  --db local_records.db \
-  --report live_report.md
+python3 src/continuity_drill.py review --db local_records.db --run-id <RUN_ID> --case-id EDU-001 --route fallback --output-sha256 <OUTPUT_SHA256> --task-completed yes --factual-fidelity 5 --contradictions 0 --unsupported 0 --agency approved --reviewer-role "Program Coordinator"
 ```
 
-**5. Inspect history, detect drift between two runs, and create a reduced-disclosure export:**
+Use `--agency corrected`, `rejected` or `switched_to_manual` when appropriate. A correction does not make the original output verified. Re-run a corrected workflow to evaluate the new output.
+
+Run with no retention of exact source/output texts by adding `--no-retain-evidence-text`. The run still retains hashes, case metadata, screening results and local diagnostic information; hash-only mode is not anonymous.
+
+Compare two runs:
+
 ```bash
 python3 src/continuity_drill.py history --db local_records.db
 python3 src/continuity_drill.py compare --db local_records.db --baseline <OLD_RUN_ID> --latest <NEW_RUN_ID> --report comparison_report.md
-python3 src/continuity_drill.py export --db local_records.db --run-id <RUN_ID> --override-governance-opt-in --output shared_export.json
 ```
 
-### Option C: Run Automated Unit & Regression Tests
+Export if the pack has explicitly opted in:
+
+```bash
+python3 src/continuity_drill.py export --db local_records.db --run-id <RUN_ID> --output shared_export.json
+```
+
+If it has not opted in, export is blocked. If the organization has authorized an exception, an authorized person may use `--override-governance-opt-in --authorized-role "Program Coordinator" --override-reason "Documented authorization for this synthetic pack"`. The reason and role are recorded in the local database, not the shareable JSON. Inspect the generated file before sharing it.
+
+### Optional real AI endpoint
+
+The primary and fallback routes support OpenAI-compatible chat-completions endpoints. Use only a trusted endpoint. Remote HTTPS requests require explicit confirmation; local loopback services may still send data onward depending on their implementation. Authentication uses a deliberately selected environment variable, not a hard-coded token. Do not put credentials in the URL or in a drill pack.
+
+For example, after setting a suitable credential environment variable privately, use the following template. Replace the endpoint, model, input/output prices and credential environment variable name with those for your service. Prices are illustrative placeholders, not actual provider rates. API costs may be incurred. The live price-spike scenario may also make a real call when a real primary route is configured; use simulation mode for an entirely offline rehearsal.
+
+```bash
+python3 src/continuity_drill.py run --pack examples/edu_summary_drill_pack.json --primary-mode openai_compatible --primary-url https://example.org/v1/chat/completions --primary-model YOUR_MODEL --primary-api-key-env YOUR_KEY_ENV --primary-cost-in 0.001 --primary-cost-out 0.002 --simulate-disruption none --fallback local_extractive --confirm-external-transmission
+```
+
+### Run the tests
+
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
----
+The tests use synthetic packs and a local mock HTTP server. They do not require external AI credentials. A Linux desktop smoke test can be run with `xvfb-run -a python3 tests/gui_smoke.py` where Tkinter and Xvfb are installed, or `python3 tests/gui_smoke.py` in a graphical session.
 
-## License & Author
+## Interpreting evidence correctly
 
-Released under the **MIT License**.  
-Author: **Donatien Sakubu** — Independent ICT Researcher ([GitHub](https://github.com/sakubu/open-ai-continuity-drills) | [LinkedIn](https://www.linkedin.com/in/donatien-sakubu/) | [ResearchGate](https://www.researchgate.net/profile/Donatien-Sakubu) | [Google Scholar](https://scholar.google.de/citations?hl=en&user=HuTnWGkAAAAJ))
+| Dimension | Meaning |
+|---|---|
+| Automated screening passed/failed | Length, concept/polarity screening, configured cost and (for fallback) modelled recovery thresholds. Not factual proof. |
+| Estimated only | No task output; no verified pass or observed execution time. |
+| Human review pending | Exact retained evidence exists but has no traceable human decision. |
+| Evidence unavailable | No reviewable output, e.g. missing, empty, legacy or hash-only records. |
+| Human verified | Reviewer declared task completed, fidelity at least 4, no contradictions, unsupported claims or critical omissions, and approved the identified original output. Not independent certification. |
+| Correction required / rejected | Reviewer did not approve the original output; subsequent corrections must be evaluated separately. |
+
+Fidelity rubric: **1** unusable; **2** major errors or omissions; **3** partially accurate, material correction required; **4** essential facts accurate, minor non-material issues; **5** all relevant facts faithfully represented, no identified errors. These are proposed operational definitions, not a validated psychometric scale. Human reviewers must examine dates, quantities, eligibility, omissions and meaning independently of automatic scores.
+
+Recovery time in the screening threshold is a modelled value: execution duration plus a user-configured estimate of switching overhead. Automated screening cannot prove organisational readiness. Real end-to-end measurements, staff workload validation, independent user testing and assessment of the tool's comparative originality remain research objectives.
+
+## Privacy and upgrade guidance
+
+Only use public or synthetic packs. Classification labels and pattern checks cannot prove the absence of sensitive content. AI outputs can themselves contain sensitive data. The local SQLite database is not encrypted, and hashes are integrity checks rather than tamper-proof signatures. Protect the local folder, back up your data, and apply your organization's retention policy. The reduced-disclosure export is not guaranteed anonymous; small sample sizes, aggregate values and deterministic pack pseudonyms may be linkable.
+
+Keep your old ZIP and back up any existing local database before upgrading. The toolkit adds new database columns on opening older databases. Legacy runs and reviews are preserved, but because they lack exact source/output provenance they cannot be retroactively treated as verified. Re-run the drill in v0.1.0. The export JSON schema remains 0.3.0 and the portable input drill-pack schema remains 0.1.0. These schema identifiers are independent of the toolkit release number. Consumers of the older 0.2.0 export schema must update field names.
+
+## Repository structure
+
+- `src/`: CLI/core and desktop interface
+- `examples/`: supplied English, German and French synthetic test cases
+- `schema/`: input drill-pack JSON schema
+- `tests/`: original and new regression tests, optional desktop smoke test
+- `sample_output/`: regenerated synthetic examples, not field data
+- `docs/`: validation record
+- `.github/workflows/ci.yml`: automated test workflow configuration
+- `Start_Windows.bat`: Windows convenience launcher (not tested on native Windows)
+
+## Licence and author
+
+MIT Licence (see `LICENSE`). Project author: **Donatien Sakubu**, Independent ICT Researcher. [GitHub](https://github.com/sakubu/open-ai-continuity-drills) · [ResearchGate](https://www.researchgate.net/profile/Donatien-Sakubu). Development of the prototype included AI-assisted code modification and testing against the supplied review. The project owner reports having verified the preceding build. The v0.1.0 release changes the version designation and documentation, not the underlying features.
