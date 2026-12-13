@@ -6,7 +6,7 @@
 
 ---
 
-## Methodological Integrity & Technical Reliability(v0.3.1 )
+## Methodological Integrity & Technical Reliability(v0.1 )
 
  **v0.1** implements five core safeguards:
 
