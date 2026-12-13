@@ -1,0 +1,59 @@
+{
+  "export_schema_version": "0.2.0",
+  "disclosure_level": "reduced_disclosure_sanitized",
+  "governance_opt_in_verified": false,
+  "exported_utc": "2026-12-13T18:30:01Z",
+  "pack_pseudonym": "pack-a184ee757803",
+  "route_classes": {
+    "primary": "simulate",
+    "disruption_mode": "outage",
+    "fallback": "local_extractive"
+  },
+  "aggregate_metrics": {
+    "total_cases": 3,
+    "primary_pass_count": 0,
+    "verified_fallback_pass_count": 3,
+    "estimated_only_cases": 0,
+    "human_verified_case_reviews": 1,
+    "avg_primary_concept_coverage": 0.0,
+    "avg_measured_fallback_concept_coverage": 1.0,
+    "avg_fallback_recovery_sec": 1.0004,
+    "avg_primary_cost_usd": 0.0
+  },
+  "case_outcomes": [
+    {
+      "case_index": 1,
+      "primary_evidence_type": "SIMULATED_FAULT",
+      "primary_passed": false,
+      "primary_concept_coverage": 0.0,
+      "primary_contradiction_count": 0,
+      "fallback_evidence_type": "MEASURED_LOCAL_FALLBACK",
+      "fallback_passed": true,
+      "fallback_concept_coverage": 1.0,
+      "fallback_recovery_sec": 1.001
+    },
+    {
+      "case_index": 2,
+      "primary_evidence_type": "SIMULATED_FAULT",
+      "primary_passed": false,
+      "primary_concept_coverage": 0.0,
+      "primary_contradiction_count": 0,
+      "fallback_evidence_type": "MEASURED_LOCAL_FALLBACK",
+      "fallback_passed": true,
+      "fallback_concept_coverage": 1.0,
+      "fallback_recovery_sec": 1.0001
+    },
+    {
+      "case_index": 3,
+      "primary_evidence_type": "SIMULATED_FAULT",
+      "primary_passed": false,
+      "primary_concept_coverage": 0.0,
+      "primary_contradiction_count": 0,
+      "fallback_evidence_type": "MEASURED_LOCAL_FALLBACK",
+      "fallback_passed": true,
+      "fallback_concept_coverage": 1.0,
+      "fallback_recovery_sec": 1.0001
+    }
+  ],
+  "governance_notice": "Reduced-disclosure export created voluntarily after local review. Raw pack IDs, case IDs, file paths, endpoint URLs, and API keys are omitted, though aggregate metrics remain inspectable."
+}

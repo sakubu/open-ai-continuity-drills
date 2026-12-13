@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """
-Open AI Continuity Drills - Tabbed Desktop Application (Tkinter, Standard Library)
+Open AI Continuity Drills - Desktop Application (Tkinter, Standard Library, v0.3.1)
 
 Tabs:
-  1. Run Continuity Drill: Validate & run simulated or live OpenAI-compatible continuity drills.
-  2. Timed Manual Fallback: Interactive stopwatch for staff to test real human fallback
-     speed and concept accuracy without using an AI provider.
-  3. History, Drift Compare & Export: Browse local SQLite runs, compare two runs for silent
-     regressions, and export opt-in anonymized JSON bundles.
+  1. Run Continuity Drill: Validate & run simulated or live OpenAI-compatible drills
+     with configurable token costs, staff hourly labor rates, failover overhead,
+     and explicit external-transmission consent.
+  2. Timed Manual Fallback: Built-in stopwatch for staff to perform real human
+     fallback summarization and measure actual completion time & accuracy.
+  3. Human Factual Verification: Structured human audit rubric (task completion,
+     factual fidelity 1-5, contradictions, unsupported claims, omissions, agency).
+  4. History, Drift Compare & Export: Browse local SQLite runs, compare two runs
+     (with pack-hash check), and generate governance-enforced reduced-disclosure exports.
 """
 
 from __future__ import annotations
@@ -25,12 +29,16 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from continuity_drill import (  # noqa: E402
+    TOOL_VERSION,
     DrillConfig,
     EndpointConfig,
     compare_runs,
     export_anonymized_summary,
+    get_human_reviews,
     list_runs,
     load_and_validate_pack,
+    load_run_by_id,
+    record_human_review,
     run_drill,
 )
 
@@ -38,9 +46,9 @@ from continuity_drill import (  # noqa: E402
 class ContinuityDrillApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("Open AI Continuity Drills (v0.3)")
-        self.geometry("980x780")
-        self.minsize(860, 680)
+        self.title(f"Open AI Continuity Drills (v{TOOL_VERSION})")
+        self.geometry("1040x840")
+        self.minsize(900, 720)
 
         self.repo_root = SRC_DIR.parent
         default_pack = self.repo_root / "examples" / "edu_summary_drill_pack.json"
@@ -53,18 +61,26 @@ class ContinuityDrillApp(tk.Tk):
         self.primary_url_var = tk.StringVar(value="http://localhost:11434/v1/chat/completions")
         self.primary_model_var = tk.StringVar(value="llama3.2")
         self.primary_key_env_var = tk.StringVar(value="OPENAI_API_KEY")
+        self.primary_cost_in_var = tk.StringVar(value="0.00015")
+        self.primary_cost_out_var = tk.StringVar(value="0.00060")
         self.disruption_var = tk.StringVar(value="outage")
 
         self.fallback_mode_var = tk.StringVar(value="local_extractive")
         self.fallback_url_var = tk.StringVar(value="http://localhost:11434/v1/chat/completions")
         self.fallback_model_var = tk.StringVar(value="llama3.2")
         self.fallback_key_env_var = tk.StringVar(value="")
+        self.fallback_cost_in_var = tk.StringVar(value="0.0")
+        self.fallback_cost_out_var = tk.StringVar(value="0.0")
+
+        self.failover_overhead_var = tk.StringVar(value="0.0")
+        self.staff_rate_var = tk.StringVar(value="0.0")
+        self.confirm_external_var = tk.BooleanVar(value=False)
 
         self.status_var = tk.StringVar(
             value="Ready. Use public or synthetic drill packs; API keys are read only from environment variables."
         )
 
-        # State for Tab 2 (Manual Fallback Stopwatch)
+        # Tab 2 state
         self.manual_pack = None
         self.manual_case_idx = 0
         self.manual_start_time = None
@@ -72,6 +88,18 @@ class ContinuityDrillApp(tk.Tk):
         self.timer_running = False
         self.timer_label_var = tk.StringVar(value="Timer: 0.0s")
         self.manual_progress_var = tk.StringVar(value="Load a drill pack to start a timed manual rehearsal.")
+
+        # Tab 3 state (Human Factual Verification)
+        self.rev_run_id_var = tk.StringVar()
+        self.rev_case_id_var = tk.StringVar()
+        self.rev_role_var = tk.StringVar(value="Program Coordinator")
+        self.rev_completed_var = tk.StringVar(value="yes")
+        self.rev_fidelity_var = tk.StringVar(value="5")
+        self.rev_contra_var = tk.StringVar(value="0")
+        self.rev_unsup_var = tk.StringVar(value="0")
+        self.rev_omissions_var = tk.StringVar(value="")
+        self.rev_agency_var = tk.StringVar(value="approved")
+        self.rev_notes_var = tk.StringVar(value="")
 
         self._build_ui()
         self._toggle_endpoint_fields()
@@ -83,7 +111,7 @@ class ContinuityDrillApp(tk.Tk):
 
         ttk.Label(
             outer,
-            text="Open AI Continuity Drills — Local-First Exit Rehearsal & Drift Audit",
+            text=f"Open AI Continuity Drills (v{TOOL_VERSION}) — Local-First Exit Rehearsal & Drift Audit",
             font=("TkDefaultFont", 13, "bold"),
         ).pack(anchor=tk.W, pady=(0, 6))
 
@@ -92,14 +120,17 @@ class ContinuityDrillApp(tk.Tk):
 
         self.tab_run = ttk.Frame(notebook, padding=10)
         self.tab_manual = ttk.Frame(notebook, padding=10)
+        self.tab_review = ttk.Frame(notebook, padding=10)
         self.tab_history = ttk.Frame(notebook, padding=10)
 
         notebook.add(self.tab_run, text="1. Run Continuity Drill")
         notebook.add(self.tab_manual, text="2. Timed Manual Fallback")
-        notebook.add(self.tab_history, text="3. History, Drift Compare & Export")
+        notebook.add(self.tab_review, text="3. Human Factual Verification")
+        notebook.add(self.tab_history, text="4. History, Drift Compare & Export")
 
         self._build_run_tab()
         self._build_manual_tab()
+        self._build_review_tab()
         self._build_history_tab()
 
         status_bar = ttk.Label(outer, textvariable=self.status_var, relief=tk.SUNKEN, anchor=tk.W, padding=(6, 3))
@@ -108,7 +139,7 @@ class ContinuityDrillApp(tk.Tk):
     # --- Tab 1: Run Drill ---
     def _build_run_tab(self) -> None:
         file_frame = ttk.LabelFrame(self.tab_run, text="Portable Drill Pack & Local Provenance", padding=8)
-        file_frame.pack(fill=tk.X, pady=(0, 8))
+        file_frame.pack(fill=tk.X, pady=(0, 6))
         file_frame.columnconfigure(1, weight=1)
 
         ttk.Label(file_frame, text="Drill Pack (JSON):").grid(row=0, column=0, sticky=tk.W, padx=(0, 6), pady=2)
@@ -124,8 +155,8 @@ class ContinuityDrillApp(tk.Tk):
         ttk.Entry(file_frame, textvariable=self.report_var).grid(row=2, column=1, sticky=tk.EW, pady=2)
         ttk.Button(file_frame, text="Save As...", command=self._browse_report).grid(row=2, column=2, padx=(6, 0), pady=2)
 
-        primary_frame = ttk.LabelFrame(self.tab_run, text="Primary Route & Disruption Mode", padding=8)
-        primary_frame.pack(fill=tk.X, pady=(0, 8))
+        primary_frame = ttk.LabelFrame(self.tab_run, text="Primary Route, Disruption & Token Pricing", padding=8)
+        primary_frame.pack(fill=tk.X, pady=(0, 6))
         primary_frame.columnconfigure(1, weight=1)
         primary_frame.columnconfigure(3, weight=1)
 
@@ -157,8 +188,16 @@ class ContinuityDrillApp(tk.Tk):
         self.primary_key_entry = ttk.Entry(primary_frame, textvariable=self.primary_key_env_var)
         self.primary_key_entry.grid(row=2, column=3, sticky=tk.EW, pady=2)
 
-        fallback_frame = ttk.LabelFrame(self.tab_run, text="Fallback / Replacement Route", padding=8)
-        fallback_frame.pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(primary_frame, text="In Cost ($/1k tok):").grid(row=3, column=0, sticky=tk.W, padx=(0, 6), pady=2)
+        self.primary_cin_entry = ttk.Entry(primary_frame, textvariable=self.primary_cost_in_var, width=14)
+        self.primary_cin_entry.grid(row=3, column=1, sticky=tk.W, pady=2)
+
+        ttk.Label(primary_frame, text="Out Cost ($/1k tok):").grid(row=3, column=2, sticky=tk.W, padx=(12, 6), pady=2)
+        self.primary_cout_entry = ttk.Entry(primary_frame, textvariable=self.primary_cost_out_var, width=14)
+        self.primary_cout_entry.grid(row=3, column=3, sticky=tk.W, pady=2)
+
+        fallback_frame = ttk.LabelFrame(self.tab_run, text="Fallback Route, Labor & Recovery Accounting", padding=8)
+        fallback_frame.pack(fill=tk.X, pady=(0, 6))
         fallback_frame.columnconfigure(1, weight=1)
         fallback_frame.columnconfigure(3, weight=1)
 
@@ -173,6 +212,9 @@ class ContinuityDrillApp(tk.Tk):
         fb_combo.grid(row=0, column=1, sticky=tk.W, pady=2)
         fb_combo.bind("<<ComboboxSelected>>", lambda _e: self._toggle_endpoint_fields())
 
+        ttk.Label(fallback_frame, text="Detect/Switch (s):").grid(row=0, column=2, sticky=tk.W, padx=(12, 6), pady=2)
+        ttk.Entry(fallback_frame, textvariable=self.failover_overhead_var, width=12).grid(row=0, column=3, sticky=tk.W, pady=2)
+
         ttk.Label(fallback_frame, text="Fallback URL:").grid(row=1, column=0, sticky=tk.W, padx=(0, 6), pady=2)
         self.fallback_url_entry = ttk.Entry(fallback_frame, textvariable=self.fallback_url_var)
         self.fallback_url_entry.grid(row=1, column=1, columnspan=3, sticky=tk.EW, pady=2)
@@ -184,6 +226,24 @@ class ContinuityDrillApp(tk.Tk):
         ttk.Label(fallback_frame, text="Fallback Key Env:").grid(row=2, column=2, sticky=tk.W, padx=(12, 6), pady=2)
         self.fallback_key_entry = ttk.Entry(fallback_frame, textvariable=self.fallback_key_env_var)
         self.fallback_key_entry.grid(row=2, column=3, sticky=tk.EW, pady=2)
+
+        ttk.Label(fallback_frame, text="FB In/Out ($/1k):").grid(row=3, column=0, sticky=tk.W, padx=(0, 6), pady=2)
+        fb_cost_box = ttk.Frame(fallback_frame)
+        fb_cost_box.grid(row=3, column=1, sticky=tk.W, pady=2)
+        self.fallback_cin_entry = ttk.Entry(fb_cost_box, textvariable=self.fallback_cost_in_var, width=9)
+        self.fallback_cin_entry.pack(side=tk.LEFT)
+        ttk.Label(fb_cost_box, text=" / ").pack(side=tk.LEFT)
+        self.fallback_cout_entry = ttk.Entry(fb_cost_box, textvariable=self.fallback_cost_out_var, width=9)
+        self.fallback_cout_entry.pack(side=tk.LEFT)
+
+        ttk.Label(fallback_frame, text="Staff Rate ($/hr):").grid(row=3, column=2, sticky=tk.W, padx=(12, 6), pady=2)
+        ttk.Entry(fallback_frame, textvariable=self.staff_rate_var, width=12).grid(row=3, column=3, sticky=tk.W, pady=2)
+
+        ttk.Checkbutton(
+            fallback_frame,
+            text="Confirm non-confidential pack data before sending to external (non-localhost) API endpoints",
+            variable=self.confirm_external_var,
+        ).grid(row=4, column=0, columnspan=4, sticky=tk.W, pady=(4, 0))
 
         btn_bar = ttk.Frame(self.tab_run)
         btn_bar.pack(fill=tk.X, pady=(0, 6))
@@ -280,7 +340,7 @@ class ContinuityDrillApp(tk.Tk):
     def _save_manual_case(self) -> None:
         if not self.manual_pack or self.manual_start_time is None:
             return
-        elapsed = time.perf_counter() - self.manual_start_time
+        elapsed = max(time.perf_counter() - self.manual_start_time, 0.01)
         self.timer_running = False
         case = self.manual_pack["cases"][self.manual_case_idx]
         text = self.manual_input_box.get("1.0", tk.END).strip()
@@ -304,29 +364,128 @@ class ContinuityDrillApp(tk.Tk):
                     db_path=Path(self.db_var.get().strip() or "local_records.db"),
                     report_path=Path(self.report_var.get().strip() or "readiness_report.md"),
                     manual_responses=self.manual_responses,
+                    failover_overhead_sec=float(self.failover_overhead_var.get() or 0.0),
+                    staff_hourly_rate_usd=float(self.staff_rate_var.get() or 0.0),
                 )
             )
             self.output_box.delete("1.0", tk.END)
             self.output_box.insert(tk.END, summary.report_markdown)
             self._refresh_history()
             self.status_var.set(
-                f"Manual drill saved ({summary.run_id}): Fallback {summary.fallback_passed}/{summary.total_cases} passed."
+                f"Manual drill saved ({summary.run_id}): Verified fallback {summary.fallback_passed}/{summary.total_cases} passed."
             )
             messagebox.showinfo(
                 "Manual Rehearsal Complete",
-                f"Saved report to {summary.report_path}.\nFallback passed: {summary.fallback_passed}/{summary.total_cases}.\n"
-                "See Tab 1 or Tab 3 for full details.",
+                f"Saved report to {summary.report_path}.\nVerified fallback passed: {summary.fallback_passed}/{summary.total_cases}.",
             )
         except Exception as exc:
             messagebox.showerror("Manual Drill Error", str(exc))
 
-    # --- Tab 3: History, Drift Comparison & Anonymized Export ---
+    # --- Tab 3: Human Factual Verification Rubric ---
+    def _build_review_tab(self) -> None:
+        form = ttk.LabelFrame(self.tab_review, text="Structured Human Verification Audit Rubric", padding=8)
+        form.pack(fill=tk.X, pady=(0, 8))
+        form.columnconfigure(1, weight=1)
+        form.columnconfigure(3, weight=1)
+
+        ttk.Label(form, text="Run ID:").grid(row=0, column=0, sticky=tk.W, padx=(0, 6), pady=2)
+        ttk.Entry(form, textvariable=self.rev_run_id_var).grid(row=0, column=1, sticky=tk.EW, pady=2)
+        ttk.Button(form, text="Load Cases", command=self._load_review_cases).grid(row=0, column=2, padx=(6, 0), pady=2)
+
+        ttk.Label(form, text="Case ID:").grid(row=1, column=0, sticky=tk.W, padx=(0, 6), pady=2)
+        self.rev_case_combo = ttk.Combobox(form, textvariable=self.rev_case_id_var, state="readonly", width=18)
+        self.rev_case_combo.grid(row=1, column=1, sticky=tk.W, pady=2)
+
+        ttk.Label(form, text="Reviewer Role:").grid(row=1, column=2, sticky=tk.W, padx=(12, 6), pady=2)
+        ttk.Entry(form, textvariable=self.rev_role_var).grid(row=1, column=3, sticky=tk.EW, pady=2)
+
+        ttk.Label(form, text="Task Completed?:").grid(row=2, column=0, sticky=tk.W, padx=(0, 6), pady=2)
+        ttk.Combobox(form, textvariable=self.rev_completed_var, values=["yes", "no"], state="readonly", width=10).grid(
+            row=2, column=1, sticky=tk.W, pady=2
+        )
+
+        ttk.Label(form, text="Factual Fidelity (1-5):").grid(row=2, column=2, sticky=tk.W, padx=(12, 6), pady=2)
+        ttk.Combobox(form, textvariable=self.rev_fidelity_var, values=["5", "4", "3", "2", "1"], state="readonly", width=10).grid(
+            row=2, column=3, sticky=tk.W, pady=2
+        )
+
+        ttk.Label(form, text="Contradictions Found:").grid(row=3, column=0, sticky=tk.W, padx=(0, 6), pady=2)
+        ttk.Entry(form, textvariable=self.rev_contra_var, width=10).grid(row=3, column=1, sticky=tk.W, pady=2)
+
+        ttk.Label(form, text="Unsupported Claims:").grid(row=3, column=2, sticky=tk.W, padx=(12, 6), pady=2)
+        ttk.Entry(form, textvariable=self.rev_unsup_var, width=10).grid(row=3, column=3, sticky=tk.W, pady=2)
+
+        ttk.Label(form, text="Critical Omissions:").grid(row=4, column=0, sticky=tk.W, padx=(0, 6), pady=2)
+        ttk.Entry(form, textvariable=self.rev_omissions_var).grid(row=4, column=1, columnspan=3, sticky=tk.EW, pady=2)
+
+        ttk.Label(form, text="Human Agency Action:").grid(row=5, column=0, sticky=tk.W, padx=(0, 6), pady=2)
+        ttk.Combobox(
+            form,
+            textvariable=self.rev_agency_var,
+            values=["approved", "corrected", "rejected", "switched_to_manual"],
+            state="readonly",
+            width=20,
+        ).grid(row=5, column=1, sticky=tk.W, pady=2)
+
+        ttk.Label(form, text="Audit Notes:").grid(row=6, column=0, sticky=tk.W, padx=(0, 6), pady=2)
+        ttk.Entry(form, textvariable=self.rev_notes_var).grid(row=6, column=1, columnspan=3, sticky=tk.EW, pady=2)
+
+        ttk.Button(form, text="Save Human Verification Audit", command=self._save_human_review).grid(
+            row=7, column=0, columnspan=2, sticky=tk.W, pady=(6, 0)
+        )
+
+        rev_log_frame = ttk.LabelFrame(self.tab_review, text="Recorded Human Verification Audits for Run", padding=6)
+        rev_log_frame.pack(fill=tk.BOTH, expand=True)
+        self.review_output = scrolledtext.ScrolledText(rev_log_frame, wrap=tk.WORD, font=("Courier", 10))
+        self.review_output.pack(fill=tk.BOTH, expand=True)
+
+    def _load_review_cases(self) -> None:
+        run_id = self.rev_run_id_var.get().strip()
+        if not run_id:
+            messagebox.showinfo("Enter Run ID", "Enter a Run ID (or select a run in Tab 4 first).")
+            return
+        try:
+            db_path = Path(self.db_var.get().strip() or "local_records.db")
+            run = load_run_by_id(db_path, run_id)
+            cids = [r["case_id"] for r in run["results"]]
+            self.rev_case_combo["values"] = cids
+            if cids:
+                self.rev_case_id_var.set(cids[0])
+            reviews = get_human_reviews(db_path, run_id)
+            self.review_output.delete("1.0", tk.END)
+            self.review_output.insert(tk.END, json.dumps(reviews, indent=2) if reviews else "No human reviews recorded yet for this run.")
+        except Exception as exc:
+            messagebox.showerror("Load Error", str(exc))
+
+    def _save_human_review(self) -> None:
+        try:
+            db_path = Path(self.db_var.get().strip() or "local_records.db")
+            rev = record_human_review(
+                db_path=db_path,
+                run_id=self.rev_run_id_var.get().strip(),
+                case_id=self.rev_case_id_var.get().strip(),
+                task_completed=(self.rev_completed_var.get() == "yes"),
+                factual_fidelity_score=int(self.rev_fidelity_var.get()),
+                contradictions_observed=int(self.rev_contra_var.get() or 0),
+                unsupported_claims_observed=int(self.rev_unsup_var.get() or 0),
+                critical_omissions=self.rev_omissions_var.get(),
+                human_agency_action=self.rev_agency_var.get(),
+                reviewer_role=self.rev_role_var.get(),
+                notes=self.rev_notes_var.get(),
+            )
+            self._load_review_cases()
+            self.status_var.set(f"Saved human audit {rev['review_id']} for {rev['case_id']}.")
+        except Exception as exc:
+            messagebox.showerror("Audit Save Error", str(exc))
+
+    # --- Tab 4: History, Drift Comparison & Reduced-Disclosure Export ---
     def _build_history_tab(self) -> None:
         ctrl = ttk.Frame(self.tab_history)
         ctrl.pack(fill=tk.X, pady=(0, 8))
         ttk.Button(ctrl, text="Refresh History", command=self._refresh_history).pack(side=tk.LEFT)
+        ttk.Button(ctrl, text="Send Selected to Human Review", command=self._send_to_review).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(ctrl, text="Compare Selected (2 Runs)", command=self._compare_selected).pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Button(ctrl, text="Export Anonymized Summary (Selected)", command=self._export_selected).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(ctrl, text="Reduced-Disclosure Export (Selected)", command=self._export_selected).pack(side=tk.LEFT, padx=(8, 0))
 
         cols = ("run_id", "timestamp_utc", "disruption_mode", "primary", "fallback", "pack_id")
         self.tree = ttk.Treeview(self.tab_history, columns=cols, show="headings", height=9, selectmode="extended")
@@ -335,10 +494,10 @@ class ContinuityDrillApp(tk.Tk):
             "timestamp_utc": "Timestamp (UTC)",
             "disruption_mode": "Disruption",
             "primary": "Primary Pass",
-            "fallback": "Fallback Pass",
+            "fallback": "Verified FB",
             "pack_id": "Pack ID",
         }
-        widths = {"run_id": 210, "timestamp_utc": 150, "disruption_mode": 100, "primary": 95, "fallback": 95, "pack_id": 210}
+        widths = {"run_id": 215, "timestamp_utc": 150, "disruption_mode": 100, "primary": 95, "fallback": 105, "pack_id": 215}
         for c in cols:
             self.tree.heading(c, text=headers[c])
             self.tree.column(c, width=widths[c], anchor=tk.W)
@@ -355,6 +514,8 @@ class ContinuityDrillApp(tk.Tk):
         db_path = Path(self.db_var.get().strip() or "local_records.db")
         rows = list_runs(db_path, limit=30)
         for r in rows:
+            est = int(r.get("estimated_only_count", 0))
+            fb_label = f"{r['fallback_pass_count']}/{r['total_cases']}" + (f" ({est} est)" if est else "")
             self.tree.insert(
                 "",
                 tk.END,
@@ -363,15 +524,27 @@ class ContinuityDrillApp(tk.Tk):
                     r["timestamp_utc"],
                     r["disruption_mode"],
                     f"{r['primary_pass_count']}/{r['total_cases']}",
-                    f"{r['fallback_pass_count']}/{r['total_cases']}",
+                    fb_label,
                     r["pack_id"],
                 ),
             )
+        if rows and not self.rev_run_id_var.get():
+            self.rev_run_id_var.set(rows[0]["run_id"])
+
+    def _send_to_review(self) -> None:
+        selected = self.tree.selection()
+        if len(selected) != 1:
+            messagebox.showinfo("Select One Run", "Select 1 run to load into Tab 3 (Human Factual Verification).")
+            return
+        run_id = self.tree.item(selected[0], "values")[0]
+        self.rev_run_id_var.set(run_id)
+        self._load_review_cases()
+        self.status_var.set(f"Loaded {run_id} into Tab 3 (Human Factual Verification).")
 
     def _compare_selected(self) -> None:
         selected = self.tree.selection()
         if len(selected) != 2:
-            messagebox.showinfo("Select Two Runs", "Hold Ctrl/Cmd and select exactly 2 runs to compare (older = baseline, newer = latest).")
+            messagebox.showinfo("Select Two Runs", "Hold Ctrl/Cmd and select exactly 2 runs to compare.")
             return
         vals = [self.tree.item(s, "values") for s in selected]
         vals.sort(key=lambda v: v[1])
@@ -387,32 +560,56 @@ class ContinuityDrillApp(tk.Tk):
     def _export_selected(self) -> None:
         selected = self.tree.selection()
         if len(selected) != 1:
-            messagebox.showinfo("Select One Run", "Select 1 run to create an anonymized opt-in community export.")
+            messagebox.showinfo("Select One Run", "Select 1 run to create a reduced-disclosure community export.")
             return
         run_id = self.tree.item(selected[0], "values")[0]
+        db_path = Path(self.db_var.get().strip())
+        run = load_run_by_id(db_path, run_id)
+        override = False
+        if not bool(run.get("share_anonymized_summary", 0)):
+            override = messagebox.askyesno(
+                "Governance Opt-In Required",
+                "This drill pack sets 'share_anonymized_summary' to false.\n"
+                "Do you want to override this governance preference after manual review?",
+            )
+            if not override:
+                return
+
         out_path = filedialog.asksaveasfilename(
-            title="Save Anonymized Community Export",
+            title="Save Reduced-Disclosure Community Export",
             defaultextension=".json",
-            initialfile=f"{run_id}_anonymized.json",
+            initialfile=f"{run_id}_sanitized_export.json",
             filetypes=[("JSON files", "*.json")],
         )
         if not out_path:
             return
         try:
-            bundle = export_anonymized_summary(Path(self.db_var.get().strip()), run_id, Path(out_path))
+            bundle = export_anonymized_summary(db_path, run_id, Path(out_path), allow_override_governance=override)
             self.history_output.delete("1.0", tk.END)
             self.history_output.insert(tk.END, json.dumps(bundle, indent=2))
-            self.status_var.set(f"Exported anonymized summary to {Path(out_path).name}")
+            self.status_var.set(f"Exported sanitized summary to {Path(out_path).name}")
         except Exception as exc:
             messagebox.showerror("Export Error", str(exc))
 
     # --- Helpers ---
     def _toggle_endpoint_fields(self) -> None:
         p_state = tk.NORMAL if self.primary_mode_var.get() == "openai_compatible" else tk.DISABLED
-        for w in (self.primary_url_entry, self.primary_model_entry, self.primary_key_entry):
+        for w in (
+            self.primary_url_entry,
+            self.primary_model_entry,
+            self.primary_key_entry,
+            self.primary_cin_entry,
+            self.primary_cout_entry,
+        ):
             w.configure(state=p_state)
         f_state = tk.NORMAL if self.fallback_mode_var.get() == "openai_compatible" else tk.DISABLED
-        for w in (self.fallback_url_entry, self.fallback_model_entry, self.fallback_key_entry):
+        for w in (
+            self.fallback_url_entry,
+            self.fallback_model_entry,
+            self.fallback_key_entry,
+            self.fallback_cin_entry,
+            self.fallback_cout_entry,
+        ):
             w.configure(state=f_state)
 
     def _browse_pack(self) -> None:
@@ -436,7 +633,7 @@ class ContinuityDrillApp(tk.Tk):
             pack, sha = load_and_validate_pack(Path(self.pack_var.get().strip()))
             messagebox.showinfo(
                 "Valid Drill Pack",
-                f"Pack '{pack['pack_id']}' is valid!\nCases: {len(pack['cases'])}\n"
+                f"Pack '{pack['pack_id']}' passed schema & privacy checks!\nCases: {len(pack['cases'])}\n"
                 f"Classification: {pack['data_classification']}\nSHA-256: {sha[:16]}...",
             )
         except Exception as exc:
@@ -448,35 +645,46 @@ class ContinuityDrillApp(tk.Tk):
             messagebox.showerror("Missing Drill Pack", f"File not found:\n{pack_path}")
             return
 
-        primary_ep = (
-            EndpointConfig(
-                url=self.primary_url_var.get().strip(),
-                model=self.primary_model_var.get().strip(),
-                api_key_env=self.primary_key_env_var.get().strip(),
+        try:
+            primary_ep = (
+                EndpointConfig(
+                    url=self.primary_url_var.get().strip(),
+                    model=self.primary_model_var.get().strip(),
+                    api_key_env=self.primary_key_env_var.get().strip(),
+                    cost_per_1k_input_usd=float(self.primary_cost_in_var.get() or 0.0),
+                    cost_per_1k_output_usd=float(self.primary_cost_out_var.get() or 0.0),
+                )
+                if self.primary_mode_var.get() == "openai_compatible"
+                else None
             )
-            if self.primary_mode_var.get() == "openai_compatible"
-            else None
-        )
-        fallback_ep = (
-            EndpointConfig(
-                url=self.fallback_url_var.get().strip(),
-                model=self.fallback_model_var.get().strip(),
-                api_key_env=self.fallback_key_env_var.get().strip(),
+            fallback_ep = (
+                EndpointConfig(
+                    url=self.fallback_url_var.get().strip(),
+                    model=self.fallback_model_var.get().strip(),
+                    api_key_env=self.fallback_key_env_var.get().strip(),
+                    cost_per_1k_input_usd=float(self.fallback_cost_in_var.get() or 0.0),
+                    cost_per_1k_output_usd=float(self.fallback_cost_out_var.get() or 0.0),
+                )
+                if self.fallback_mode_var.get() == "openai_compatible"
+                else None
             )
-            if self.fallback_mode_var.get() == "openai_compatible"
-            else None
-        )
 
-        config = DrillConfig(
-            pack_path=pack_path,
-            primary_mode=self.primary_mode_var.get(),
-            disruption=self.disruption_var.get(),
-            fallback_mode=self.fallback_mode_var.get(),
-            db_path=Path(self.db_var.get().strip() or "local_records.db"),
-            report_path=Path(self.report_var.get().strip() or "readiness_report.md"),
-            primary_endpoint=primary_ep,
-            fallback_endpoint=fallback_ep,
-        )
+            config = DrillConfig(
+                pack_path=pack_path,
+                primary_mode=self.primary_mode_var.get(),
+                disruption=self.disruption_var.get(),
+                fallback_mode=self.fallback_mode_var.get(),
+                db_path=Path(self.db_var.get().strip() or "local_records.db"),
+                report_path=Path(self.report_var.get().strip() or "readiness_report.md"),
+                primary_endpoint=primary_ep,
+                fallback_endpoint=fallback_ep,
+                failover_overhead_sec=float(self.failover_overhead_var.get() or 0.0),
+                staff_hourly_rate_usd=float(self.staff_rate_var.get() or 0.0),
+                confirm_external_transmission=bool(self.confirm_external_var.get()),
+            )
+        except ValueError as exc:
+            messagebox.showerror("Invalid Numeric Input", str(exc))
+            return
 
         self.run_btn.configure(state=tk.DISABLED)
         self.status_var.set("Running continuity drill...")
@@ -493,10 +701,11 @@ class ContinuityDrillApp(tk.Tk):
     def _on_complete(self, summary) -> None:
         self.output_box.delete("1.0", tk.END)
         self.output_box.insert(tk.END, summary.report_markdown)
+        self.rev_run_id_var.set(summary.run_id)
         self._refresh_history()
         self.status_var.set(
             f"Done ({summary.run_id}): Primary {summary.primary_passed}/{summary.total_cases} | "
-            f"Fallback {summary.fallback_passed}/{summary.total_cases} — saved to {summary.report_path.name}"
+            f"Verified Fallback {summary.fallback_passed}/{summary.total_cases} — saved to {summary.report_path.name}"
         )
         self.run_btn.configure(state=tk.NORMAL)
 

@@ -7,7 +7,7 @@
   "governance": {
     "owner_role": "Volunteer IT Coordinator / Program Lead",
     "share_anonymized_summary": false,
-    "notes": "Synthetic examples modeled on open educational notices. Operational logs stay local by default; community sharing requires explicit opt-in."
+    "notes": "Synthetic examples modeled on open educational notices. Operational logs stay local by default; reduced-disclosure community export requires explicit opt-in."
   },
   "acceptance_thresholds": {
     "max_summary_words": 75,

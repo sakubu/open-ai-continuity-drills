@@ -22,5 +22,5 @@ jobs:
         run: |
           python3 src/continuity_drill.py validate --pack examples/edu_summary_drill_pack.json
           python3 src/continuity_drill.py validate --pack examples/multilingual_de_fr_drill_pack.json
-      - name: Run automated test suite
+      - name: Run automated unit & regression test suite
         run: python3 -m unittest discover -s tests -v
