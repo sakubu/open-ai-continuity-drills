@@ -7,7 +7,7 @@
 - **Primary Route:** `simulate` (`SIMULATED_FAULT`)
 - **Disruption Mode:** `outage`
 - **Fallback Route Tested:** `local_extractive` (`MEASURED_LOCAL_FALLBACK`)
-- **Overall Continuity Verdict:** **READY — AUTOMATED SCREENING PASSED (Recommend human factual verification before deployment)**
+- **Overall Continuity Verdict:** **READY — Recommend human factual verification before deployment ****
 
 ## Organization-Defined Acceptance Thresholds
 - Max summary length: **75 words**
