@@ -1,0 +1,48 @@
+{
+  "schema_version": "0.1.0",
+  "pack_id": "edu-public-summary-de-fr-v01",
+  "title": "Multilingual Pilot Continuity Pack — Germany & Burundi Context (DE/FR, Synthetic)",
+  "workflow": "public_educational_document_summarization",
+  "data_classification": "synthetic",
+  "governance": {
+    "owner_role": "Community Education Coordinator",
+    "share_anonymized_summary": false,
+    "notes": "Synthetic German and French notices reflecting educational nonprofit pilot contexts in Lower Saxony (Germany) and Burundi."
+  },
+  "acceptance_thresholds": {
+    "max_summary_words": 75,
+    "min_required_concept_coverage": 0.75,
+    "max_recovery_seconds": 15.0,
+    "max_estimated_cost_usd_per_doc": 0.02
+  },
+  "cases": [
+    {
+      "case_id": "DE-001",
+      "title": "Volkshochschule Offener Digitalkurs Hinweis (Deutsch)",
+      "language": "de",
+      "source_type": "synthetic",
+      "text": "Der lokale Bildungsverein bietet ab dem 14. November einen kostenlosen Grundkurs zur sicheren Nutzung offener Software an. Die Treffen finden mittwochs von 18:00 bis 19:30 Uhr im Buergerhaus statt. Gedruckte Arbeitsblaetter stehen fuer Teilnehmende ohne eigenes Geraet bereit. Anmeldungen sind bis zum 8. November telefonisch oder vor Ort moeglich.",
+      "required_concepts": [
+        "14. November",
+        "kostenlosen",
+        "8. November",
+        "Buergerhaus"
+      ],
+      "manual_fallback_minutes_estimate": 4.0
+    },
+    {
+      "case_id": "FR-001",
+      "title": "Avis d'Atelier Informatique Communautaire (Francais)",
+      "language": "fr",
+      "source_type": "synthetic",
+      "text": "Le centre communautaire d'education organise un atelier gratuit d'initiation aux outils numeriques libres a partir du 3 decembre. Les seances auront lieu chaque samedi matin de 09h00 a 11h30 a la bibliotheque municipale. Des supports imprimes hors ligne sont distribues aux etudiants sans connexion internet. La date limite d'inscription est fixee au 28 novembre.",
+      "required_concepts": [
+        "gratuit",
+        "3 decembre",
+        "hors ligne",
+        "28 novembre"
+      ],
+      "manual_fallback_minutes_estimate": 4.0
+    }
+  ]
+}

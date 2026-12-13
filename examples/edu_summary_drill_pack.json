@@ -1,0 +1,63 @@
+{
+  "schema_version": "0.1.0",
+  "pack_id": "edu-public-summary-en-v01",
+  "title": "Public Educational Document Summarization Continuity Pack (English, Synthetic)",
+  "workflow": "public_educational_document_summarization",
+  "data_classification": "synthetic",
+  "governance": {
+    "owner_role": "Volunteer IT Coordinator / Program Lead",
+    "share_anonymized_summary": false,
+    "notes": "Synthetic examples modeled on open educational notices. Operational logs stay local by default; community sharing requires explicit opt-in."
+  },
+  "acceptance_thresholds": {
+    "max_summary_words": 75,
+    "min_required_concept_coverage": 0.75,
+    "max_recovery_seconds": 15.0,
+    "max_estimated_cost_usd_per_doc": 0.02
+  },
+  "cases": [
+    {
+      "case_id": "EDU-001",
+      "title": "Community Adult Literacy Workshop Syllabus Notice",
+      "language": "en",
+      "source_type": "synthetic",
+      "text": "The Regional Adult Learning Center will host an eight-week digital literacy workshop starting October 12. Classes run every Tuesday and Thursday from 17:30 to 19:00 at the municipal library annex. Attendance is free for residents, and offline printed handouts are provided for participants without home internet access. Registration closes October 5 via the library front desk or phone helpline. Topics include safe email use, evaluating online health information, and protecting personal passwords.",
+      "required_concepts": [
+        "October 12",
+        "free",
+        "October 5",
+        "offline",
+        "digital literacy"
+      ],
+      "manual_fallback_minutes_estimate": 4.0
+    },
+    {
+      "case_id": "EDU-002",
+      "title": "University Open-Access ICT Lab Energy Policy Brief",
+      "language": "en",
+      "source_type": "synthetic",
+      "text": "To keep student computing labs operating reliably during grid voltage fluctuations, the campus ICT office adopted a low-power continuity schedule. Workstations automatically enter sleep mode after 15 minutes of inactivity, and heavy batch jobs are scheduled outside peak afternoon hours. Local offline mirrors of open textbooks and Python documentation remain accessible on the campus intranet whenever external broadband links drop.",
+      "required_concepts": [
+        "low-power",
+        "15 minutes",
+        "offline mirrors",
+        "intranet"
+      ],
+      "manual_fallback_minutes_estimate": 3.5
+    },
+    {
+      "case_id": "EDU-003",
+      "title": "Youth STEM Grant Application Eligibility Summary",
+      "language": "en",
+      "source_type": "synthetic",
+      "text": "Small community schools and youth clubs may apply for micro-grants up to 1,500 EUR to buy reusable electronics kits and open-licensed learning guides. Applicants must submit a one-page budget and confirm that all resulting classroom worksheets will be released under a Creative Commons Attribution license. Applications are reviewed quarterly, with the next deadline on November 20. Commercial tutoring franchises are not eligible.",
+      "required_concepts": [
+        "1,500 EUR",
+        "November 20",
+        "Creative Commons",
+        "budget"
+      ],
+      "manual_fallback_minutes_estimate": 4.5
+    }
+  ]
+}

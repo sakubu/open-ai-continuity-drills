@@ -1,0 +1,48 @@
+{
+  "export_schema_version": "0.1.0",
+  "anonymized": true,
+  "exported_utc": "2026-12-13T16:54:15Z",
+  "pack_id": "edu-public-summary-en-v01",
+  "pack_sha256_prefix": "9af2429b5f9aca2d",
+  "route_classes": {
+    "primary": "simulate",
+    "disruption_mode": "outage",
+    "fallback": "local_extractive"
+  },
+  "aggregate_metrics": {
+    "total_cases": 3,
+    "primary_pass_count": 0,
+    "fallback_pass_count": 3,
+    "avg_primary_concept_coverage": 0.0,
+    "avg_fallback_concept_coverage": 1.0,
+    "avg_fallback_recovery_sec": 0.0002,
+    "avg_primary_cost_usd": 0.0
+  },
+  "case_outcomes": [
+    {
+      "case_id": "EDU-001",
+      "primary_passed": false,
+      "primary_concept_coverage": 0.0,
+      "fallback_passed": true,
+      "fallback_concept_coverage": 1.0,
+      "fallback_recovery_sec": 0.0005
+    },
+    {
+      "case_id": "EDU-002",
+      "primary_passed": false,
+      "primary_concept_coverage": 0.0,
+      "fallback_passed": true,
+      "fallback_concept_coverage": 1.0,
+      "fallback_recovery_sec": 0.0
+    },
+    {
+      "case_id": "EDU-003",
+      "primary_passed": false,
+      "primary_concept_coverage": 0.0,
+      "fallback_passed": true,
+      "fallback_concept_coverage": 1.0,
+      "fallback_recovery_sec": 0.0001
+    }
+  ],
+  "governance_notice": "Shared voluntarily after local review. Contains no API keys, private documents, or local filesystem paths."
+}

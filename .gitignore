@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.pyo
+*.db
+*.db-journal
+readiness_report.md
+drift_report.md
+price_spike_report.md
+live_report.md
+comparison_report.md
+shared_export.json
+.env
+.venv/
+venv/
+.DS_Store
