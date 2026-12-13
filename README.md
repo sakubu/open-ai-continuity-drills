@@ -6,9 +6,9 @@
 
 ---
 
-## What Changed in v0.3.1 (Methodological Integrity & Technical Reliability)
+## Methodological Integrity & Technical Reliability(v0.3.1 )
 
-Following an independent technical and methodological review of v0.3, **v0.3.1** implements five core safeguards:
+ **v0.3.1** implements five core safeguards:
 
 1. **Polarity-Aware Concept & Contradiction Screening (`evaluate_summary`):** Prevents negated statements (e.g., *"The workshop is NOT free"*) from receiving 100% concept coverage by checking local English, German, and French negation context and flagging polarity contradictions.
 2. **Honest Separation of Measured, Simulated & Estimated Outcomes:** Estimated manual procedures (`manual_template`) receive `NOT_TESTED_ESTIMATED` (`N/A` coverage) and **never** contribute to verified pass rates until a real timed human task (`manual_interactive`) is completed.
