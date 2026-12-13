@@ -6,7 +6,7 @@ Project context: working prototype associated with a proposed Mozilla Foundation
 
 ## v0.1.0 — Initial release baseline
 
-This release establishes the current prototype as the v0.1.0 baseline. It retains the features and corrections developed in earlier prototype builds (through v0.3.2). The version reset does not remove functionality or rewrite earlier development records. See [CHANGELOG.md](CHANGELOG.md) and [docs/VALIDATION.md](docs/VALIDATION.md) for the correction record and validation scope.
+This release establishes the current prototype as the v0.1.0 baseline. It retains the features and corrections developed in earlier prototype builds. The version reset does not remove functionality or rewrite earlier development records. See [CHANGELOG.md](CHANGELOG.md) and [docs/VALIDATION.md](docs/VALIDATION.md) for the correction record and validation scope.
 
 - Non-empty text is required for a route to pass screening, even at a zero coverage threshold. Mixed polarity, common post-concept negation and “not only” constructions are screened more carefully.
 - The local database retains the original source and exact route outputs with SHA-256 digests by default. Choose hash-only retention if you do not wish to store the texts; later evidence review of that run is unavailable.
@@ -123,7 +123,7 @@ Recovery time in the screening threshold is a modelled value: execution duration
 
 Only use public or synthetic packs. Classification labels and pattern checks cannot prove the absence of sensitive content. AI outputs can themselves contain sensitive data. The local SQLite database is not encrypted, and hashes are integrity checks rather than tamper-proof signatures. Protect the local folder, back up your data, and apply your organization's retention policy. The reduced-disclosure export is not guaranteed anonymous; small sample sizes, aggregate values and deterministic pack pseudonyms may be linkable.
 
-Keep your old ZIP and back up any existing local database before upgrading. The toolkit adds new database columns on opening older databases. Legacy runs and reviews are preserved, but because they lack exact source/output provenance they cannot be retroactively treated as verified. Re-run the drill in v0.1.0. The export JSON schema remains 0.3.0 and the portable input drill-pack schema remains 0.1.0. These schema identifiers are independent of the toolkit release number. Consumers of the older 0.2.0 export schema must update field names.
+Keep your old ZIP and back up any existing local database before upgrading. The toolkit adds new database columns on opening older databases. Legacy runs and reviews are preserved, but because they lack exact source/output provenance, they cannot be retroactively treated as verified. Re-run the drill in v0.1.0. The export JSON schema is 0.3.0, and the portable input drill-pack schema remains 0.1.0. These schema identifiers are independent of the toolkit release number. Consumers of the older 0.2.0 export schema must update field names.
 
 ## Repository structure
 
@@ -138,4 +138,4 @@ Keep your old ZIP and back up any existing local database before upgrading. The 
 
 ## Licence and author
 
-MIT Licence (see `LICENSE`). Project author: **Donatien Sakubu**, Independent ICT Researcher. [GitHub](https://github.com/sakubu/open-ai-continuity-drills) · [ResearchGate](https://www.researchgate.net/profile/Donatien-Sakubu). Development of the prototype included AI-assisted code modification and testing against the supplied review. The project owner reports having verified the preceding build. The v0.1.0 release changes the version designation and documentation, not the underlying features.
+MIT Licence (see `LICENSE`). Project author: **Donatien Sakubu**, Independent ICT Researcher. [GitHub](https://github.com/sakubu/open-ai-continuity-drills) · [ResearchGate](https://www.researchgate.net/profile/Donatien-Sakubu). Development of the project concept which led to the publication of the first working prototype v0.1.0.
