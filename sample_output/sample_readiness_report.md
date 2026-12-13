@@ -1,6 +1,6 @@
 # AI Continuity Drill Report — Public Educational Document Summarization Continuity Pack (English, Synthetic)
 
-- **Toolkit Version:** v0.3.1
+- **Toolkit Version:** v0.1.0
 - **Run ID:** `drill-20261213-183000-690a80`
 - **Timestamp (UTC):** 2026-12-13T18:30:00Z
 - **Pack ID / Provenance SHA-256:** `edu-public-summary-en-v01` / `52cfd5ffce3afd0c...`
