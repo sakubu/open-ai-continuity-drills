@@ -1,4 +1,4 @@
-# Open AI Continuity Drills for Small Organizations (v0.3.1)
+# Open AI Continuity Drills for Small Organizations (v0.1)
 
 **Make AI dependence testable:** A local-first, zero-dependency Python 3 toolkit (CLI + 4-tab Tkinter desktop application) that helps small educational nonprofits rehearse losing an AI provider—due to API outage, model deprecation, silent quality drift, or price spike—and evaluate whether their essential public-document summarization workflows can continue under local human control.
 
@@ -8,7 +8,7 @@
 
 ## Methodological Integrity & Technical Reliability(v0.3.1 )
 
- **v0.3.1** implements five core safeguards:
+ **v0.1** implements five core safeguards:
 
 1. **Polarity-Aware Concept & Contradiction Screening (`evaluate_summary`):** Prevents negated statements (e.g., *"The workshop is NOT free"*) from receiving 100% concept coverage by checking local English, German, and French negation context and flagging polarity contradictions.
 2. **Honest Separation of Measured, Simulated & Estimated Outcomes:** Estimated manual procedures (`manual_template`) receive `NOT_TESTED_ESTIMATED` (`N/A` coverage) and **never** contribute to verified pass rates until a real timed human task (`manual_interactive`) is completed.
