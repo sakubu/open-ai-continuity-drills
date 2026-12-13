@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Open AI Continuity Drills - Desktop Application (Tkinter, Standard Library, v0.3.1)
+Open AI Continuity Drills - Desktop Application (Tkinter, Standard Library, v0.1)
 
 Tabs:
   1. Run Continuity Drill: Validate & run simulated or live OpenAI-compatible drills
