@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Open AI Continuity Drills - Local-First Toolkit (v0.3.1)
+Open AI Continuity Drills - Local-First Toolkit (v0.1)
 
 Methodological Integrity & Technical Reliability release:
   1. Strict JSON schema & type validation (rejects booleans disguised as ints,
